@@ -1,1123 +1,1207 @@
-﻿/**
- * JimboDev.hu — Clean Monochrome 3D Ribbed Sculpture & Subtle Depth Engine
- * - Pure silver/chrome ribbed torus matching the original Pinterest reference.
- * - Subtle monochrome stardust & soft silver atmospheric backlight (never empty, never overdone).
- * - Smooth, understated scroll transitions at the very top/bottom viewport edges.
- */
-
-document.addEventListener('DOMContentLoaded', () => {
-  const prefersReducedMotion = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
-
-  /* ==========================================================================
-     1. INITIAL REVEALS
-     ========================================================================== */
-  // GSAP handles all reveal animations -- removed immediate-show
-  // const reveals = document.querySelectorAll('.reveal');
-  // reveals.forEach((el) => el.classList.add('visible'));
-
-  /* ==========================================================================
-     2. SCROLL-DRIVEN 3D RIBBED METALLIC SCULPTURE & SUBTLE AMBIENT SPACE
-     ========================================================================== */
-  const canvas = document.getElementById('ribbedTorusCanvas');
-  if (!canvas) return;
-  const ctx = canvas.getContext('2d');
-
-  let vw = (canvas.width = window.innerWidth);
-  let vh = (canvas.height = window.innerHeight);
-
-  window.addEventListener('resize', () => {
-    vw = canvas.width = window.innerWidth;
-    vh = canvas.height = window.innerHeight;
-  });
-
-  // Track normalized scroll progress (0.0 at top -> 1.0 at bottom)
-  let targetScroll = 0;
-  let smoothScroll = 0;
-
-  const updateScroll = () => {
-    const maxScroll = Math.max(1, document.documentElement.scrollHeight - window.innerHeight);
-    targetScroll = Math.min(1, Math.max(0, window.scrollY / maxScroll));
-  };
-  window.addEventListener('scroll', updateScroll, { passive: true });
-  updateScroll();
-
-  // Normalized mouse for subtle parallax (-1 to 1)
-  let normMouseX = 0;
-  let normMouseY = 0;
-  let smoothMouseX = 0;
-  let smoothMouseY = 0;
-  window.addEventListener('mousemove', (e) => {
-    normMouseX = (e.clientX / window.innerWidth - 0.5) * 2;
-    normMouseY = (e.clientY / window.innerHeight - 0.5) * 2;
-  });
-
-  // Select content blocks for subtle edge transitions
-  const warpTargets = document.querySelectorAll(
-    '.hero-top-content, .hero-bottom-content, .manifesto-block, .sticky-title-box, .glass-card, .cta-center, #pet-area'
-  );
-  warpTargets.forEach((el) => el.classList.add('warp-target'));
-
-  /**
-   * SUBTLE MONOCHROME STARDUST (Just enough so the black background feels alive)
-   */
-  const DUST_COUNT = 110;
-  const stardust = Array.from({ length: DUST_COUNT }, () => ({
-    x: Math.random(),
-    y: Math.random(),
-    size: Math.random() * 1.3 + 0.3,
-    alpha: Math.random() * 0.4 + 0.08,
-    speedY: Math.random() * 0.18 + 0.04,
-    parallax: Math.random() * 16 + 4,
-    phase: Math.random() * Math.PI * 2
-  }));
-
-  /**
-   * 4 Keyframe Camera States matching the Pinterest reference video:
-   * State 0 (Hero): Wide ribbed arch across the bottom half
-   * State 1 (Manifesto): Shifted right, standing vertically like a twisted column
-   * State 2 (Bento): Shifted center-right behind the glass cards
-   * State 3 (CTA): Centered vortex tunnel facing the camera
-   */
-  const keyframes = [
-    // Scene 0: Hero Arch
-    { offsetX: 0.0, offsetY: 0.34, scale: 1.25, rotX: 1.05, rotY: 0.08, rotZ: 0.0, twist: 2.2 },
-    // Scene 1: Manifesto Right Column
-    { offsetX: 0.3, offsetY: 0.02, scale: 1.02, rotX: 0.35, rotY: -0.85, rotZ: 1.25, twist: 3.0 },
-    // Scene 2: Bento Background Sculpture
-    { offsetX: 0.08, offsetY: 0.0, scale: 1.08, rotX: 0.55, rotY: 0.55, rotZ: -0.65, twist: 2.6 },
-    // Scene 3: Vortex Tunnel Center
-    { offsetX: 0.0, offsetY: 0.0, scale: 1.35, rotX: 0.12, rotY: 0.1, rotZ: 0.0, twist: 3.6 }
-  ];
-
-  function lerp(a, b, t) {
-    return a + (b - a) * t;
-  }
-
-  function smoothstep(t) {
-    return t * t * (3 - 2 * t);
-  }
-
-  function getInterpolatedState(progress) {
-    const totalSegments = keyframes.length - 1;
-    const scaled = progress * totalSegments;
-    const index = Math.min(totalSegments - 1, Math.floor(scaled));
-    const localT = smoothstep(scaled - index);
-
-    const k1 = keyframes[index];
-    const k2 = keyframes[index + 1];
-
-    return {
-      offsetX: lerp(k1.offsetX, k2.offsetX, localT),
-      offsetY: lerp(k1.offsetY, k2.offsetY, localT),
-      scale: lerp(k1.scale, k2.scale, localT),
-      rotX: lerp(k1.rotX, k2.rotX, localT),
-      rotY: lerp(k1.rotY, k2.rotY, localT),
-      rotZ: lerp(k1.rotZ, k2.rotZ, localT),
-      twist: lerp(k1.twist, k2.twist, localT)
-    };
-  }
-
-  function rotatePoint(p, rx, ry, rz) {
-    let y1 = p.y * Math.cos(rx) - p.z * Math.sin(rx);
-    let z1 = p.y * Math.sin(rx) + p.z * Math.cos(rx);
-    let x1 = p.x;
-
-    let z2 = z1 * Math.cos(ry) - x1 * Math.sin(ry);
-    let x2 = z1 * Math.sin(ry) + x1 * Math.cos(ry);
-    let y2 = y1;
-
-    let x3 = x2 * Math.cos(rz) - y2 * Math.sin(rz);
-    let y3 = x2 * Math.sin(rz) + y2 * Math.cos(rz);
-    let z3 = z2;
-
-    return { x: x3, y: y3, z: z3 };
-  }
-
-  /**
-   * 1. DRAW SUBTLE MONOCHROME ATMOSPHERE & STARDUST
-   */
-  function drawSubtleAtmosphere(centerX, centerY, baseRadius, clock) {
-    // Soft, understated silver-white radial glow behind the 3D sculpture
-    const glowGrad = ctx.createRadialGradient(
-      centerX,
-      centerY,
-      baseRadius * 0.1,
-      centerX,
-      centerY,
-      baseRadius * 2.1
-    );
-    glowGrad.addColorStop(0, 'rgba(255, 255, 255, 0.075)');
-    glowGrad.addColorStop(0.4, 'rgba(200, 205, 220, 0.03)');
-    glowGrad.addColorStop(1, 'rgba(0, 0, 0, 0)');
-
-    ctx.fillStyle = glowGrad;
-    ctx.fillRect(0, 0, vw, vh);
-
-    // Subtle floating monochrome dust particles
-    const scrollOffset = smoothScroll * vh * 0.45;
-    for (const d of stardust) {
-      let px = (d.x * vw - smoothMouseX * d.parallax + vw) % vw;
-      let py = (d.y * vh - scrollOffset * d.speedY - clock * 12 * d.speedY - smoothMouseY * d.parallax);
-      py = ((py % vh) + vh) % vh;
-
-      const twinkle = 0.65 + 0.35 * Math.sin(clock * 2 + d.phase);
-      ctx.fillStyle = `rgba(245, 245, 250, ${(d.alpha * twinkle).toFixed(3)})`;
-      ctx.beginPath();
-      ctx.arc(px, py, d.size, 0, Math.PI * 2);
-      ctx.fill();
-    }
-  }
-
-  /**
-   * 2. SUBTLE SINGULARITY PULL AT VIEWPORT EDGES
-   * Keeps the middle 75% of the screen 100% untouched and crisp.
-   * Only gently pulls elements toward the sculpture at the very top & bottom edges.
-   */
-  function applySubtleEdgePull(holeX, holeY) {
-    if (prefersReducedMotion) return;
-
-    const vhHalf = vh * 0.5;
-
-    warpTargets.forEach((el) => {
-      const rect = el.getBoundingClientRect();
-      const elCenterX = rect.left + rect.width * 0.5;
-      const elCenterY = rect.top + rect.height * 0.5;
-
-      // Normalized vertical position: -1 (top edge), 0 (screen center), +1 (bottom edge)
-      const normY = (elCenterY - vhHalf) / vhHalf;
-
-      // Wide 62% deadzone so content stays completely stable while reading
-      const deadZone = 0.62;
-      const absY = Math.abs(normY);
-
-      if (absY <= deadZone) {
-        el.style.transform = 'translate3d(0px, 0px, 0px) scale(1)';
-        el.style.opacity = '1';
-        el.style.filter = 'none';
-        return;
-      }
-
-      const rawT = Math.min(1, (absY - deadZone) / (1.25 - deadZone));
-      const pull = rawT * rawT; // Gentle curve only near screen edges
-
-      const shiftX = (holeX - elCenterX) * pull * 0.22;
-      const shiftY = (holeY - elCenterY) * pull * 0.18;
-      const scale = Math.max(0.84, 1 - pull * 0.16);
-      const opacity = Math.max(0.15, 1 - pull * 0.82).toFixed(3);
-
-      el.style.transform = `translate3d(${shiftX.toFixed(1)}px, ${shiftY.toFixed(1)}px, 0px) scale(${scale.toFixed(3)})`;
-      el.style.opacity = opacity;
-      el.style.filter = 'none';
-    });
-  }
-
-  let clock = 0;
-
-  function render() {
-    ctx.clearRect(0, 0, vw, vh);
-
-    smoothScroll += (targetScroll - smoothScroll) * 0.07;
-    smoothMouseX += (normMouseX - smoothMouseX) * 0.06;
-    smoothMouseY += (normMouseY - smoothMouseY) * 0.06;
-
-    if (!prefersReducedMotion) {
-      clock += 0.008;
-    }
-
-    const state = getInterpolatedState(smoothScroll);
-
-    const baseRadius = Math.min(vw, vh) * 0.34 * state.scale;
-    const tubeRadius = baseRadius * 0.42;
-
-    const centerX = vw * (0.5 + state.offsetX) + smoothMouseX * 18;
-    const centerY = vh * (0.5 + state.offsetY) + smoothMouseY * 18;
-
-    const rx = state.rotX + smoothMouseY * 0.12;
-    const ry = state.rotY + smoothMouseX * 0.12;
-    const rz = state.rotZ + clock * 0.4;
-
-    // 1. Subtle Ambient Glow & Monochrome Stardust
-    drawSubtleAtmosphere(centerX, centerY, baseRadius, clock);
-
-    // 2. Main 3D Ribbed Metallic Torus Sculpture (Exact Pinterest Look)
-    const numRibs = 112;
-    const ribPoints = 34;
-    const ribsToDraw = [];
-
-    const light = { x: 0.25, y: -0.85, z: -0.45 };
-
-    for (let i = 0; i < numRibs; i++) {
-      const u = (i / numRibs) * Math.PI * 2;
-      const majorWave = 1 + 0.08 * Math.sin(u * 3 + clock * 2);
-      const R = baseRadius * majorWave;
-
-      const pts2D = [];
-      let avgZ = 0;
-
-      for (let j = 0; j <= ribPoints; j++) {
-        const v = (j / ribPoints) * Math.PI * 2 + u * state.twist + clock * 1.4;
-        const ridge = 1 + 0.06 * Math.cos(v * 6);
-        const r = tubeRadius * ridge;
-
-        const px = (R + r * Math.cos(v)) * Math.cos(u);
-        const py = (R + r * Math.cos(v)) * Math.sin(u);
-        const pz = r * Math.sin(v) * 1.25;
-
-        const nx = Math.cos(v) * Math.cos(u);
-        const ny = Math.cos(v) * Math.sin(u);
-        const nz = Math.sin(v);
-
-        const rotP = rotatePoint({ x: px, y: py, z: pz }, rx, ry, rz);
-        const rotN = rotatePoint({ x: nx, y: ny, z: nz }, rx, ry, rz);
-
-        const fov = 900;
-        const perspective = fov / (fov + rotP.z + 400);
-
-        pts2D.push({
-          x: centerX + rotP.x * perspective,
-          y: centerY + rotP.y * perspective,
-          z: rotP.z,
-          n: rotN
-        });
-
-        avgZ += rotP.z;
-      }
-
-      avgZ /= pts2D.length;
-      ribsToDraw.push({ pts2D, avgZ, u });
-    }
-
-    ribsToDraw.sort((a, b) => b.avgZ - a.avgZ);
-
-    for (const rib of ribsToDraw) {
-      const pts = rib.pts2D;
-
-      for (let j = 0; j < pts.length - 1; j++) {
-        const p1 = pts[j];
-        const p2 = pts[j + 1];
-
-        const dotLight = -(p1.n.x * light.x + p1.n.y * light.y + p1.n.z * light.z);
-        const diffuse = Math.max(0, dotLight);
-        const specular = Math.pow(diffuse, 14);
-        const rim = Math.pow(1 - Math.abs(p1.n.z), 3) * 0.25;
-
-        const depthFactor = Math.max(0.08, Math.min(1, 1 - (p1.z + 250) / 750));
-
-        const brightness = Math.min(
-          255,
-          Math.floor((14 + diffuse * 135 + specular * 165 + rim * 60) * depthFactor)
-        );
-
-        ctx.beginPath();
-        ctx.moveTo(p1.x, p1.y);
-        ctx.lineTo(p2.x, p2.y);
-
-        ctx.strokeStyle = `rgb(${brightness}, ${brightness}, ${Math.min(255, brightness + 6)})`;
-        ctx.lineWidth = 3.2 * depthFactor;
-        ctx.lineCap = 'round';
-        ctx.stroke();
-      }
-    }
-
-    // 3. Gentle edge pull toward the sculpture
-    applySubtleEdgePull(centerX, centerY);
-
-    requestAnimationFrame(render);
-  }
-
-  requestAnimationFrame(render);
-
-  /* ==========================================================================
-     4. BILINGUAL EN / HU LOCALIZATION ENGINE
-     ========================================================================== */
-  const i18n = {
-    en: {
-      nav_about: 'About',
-      nav_services: 'Services',
-      nav_work: 'Work',
-      nav_contact: 'Contact',
-      nav_cta: 'Get in Touch',
-
-      hero_headline: 'Powering the next<br />generation of <em>digital</em> brands.',
-      hero_scroll: 'Scroll to explore',
-      hero_desc: 'JimboDev is a premier Hungarian digital studio specializing in bespoke web experiences, <strong>high-performance FiveM scripts</strong>, and precision UI/UX systems—partnering with ambitious creators and communities to drive real impact.',
-
-      manifesto_tag: '01 // STUDIO MANIFESTO',
-      manifesto_text: '<span class="hi">We specialize in engineering</span> for the modern digital world. From <span class="hi">award-style web platforms</span> and interactive <span class="hi">UI/UX design systems</span>, to zero-lag <span class="hi">FiveM NUI &amp; Lua ecosystems</span> that elevate roleplay servers.',
-      stat_label_1: 'Idle Script Resmon',
-      stat_label_2: 'NUI & Web Motion',
-      stat_label_3: 'Custom Architecture',
-
-      bento_tag: '02 // CAPABILITIES & ARCHIVE',
-      bento_headline: 'Trusted by Leading<br />Innovators &amp; <em>Creators.</em>',
-      bento_sub: 'Three core pillars combined with battle-tested fullstack and FiveM engineering.',
-
-      pillar_1_badge: 'Pillar 01',
-      pillar_1_title: 'Web Design & Dev',
-      pillar_1_foot: 'Custom HTML/CSS/JS, WebGL & Next-Gen Portfolios',
-
-      pillar_2_badge: 'Pillar 02',
-      pillar_2_title: 'FiveM Scripts',
-      pillar_2_foot: 'Lua, JS, SQL, ESX Legacy & Custom NUI Systems',
-
-      pillar_3_badge: 'Pillar 03',
-      pillar_3_title: 'UI / UX Design',
-      pillar_3_foot: 'Design Systems, Game HUDs & Prototypes',
-
-      proj_nocturne_badge: 'FiveM // Game Server',
-      status_paused: 'Paused',
-      proj_nocturne_foot: 'Custom Roleplay Server & NUI Ecosystem',
-
-      proj_gasztro_badge: 'Graduation Work // Web',
-      proj_gasztro_foot: 'Gastronomy Platform & Exam Masterpiece',
-
-      proj_portfolio_badge: 'Portfolio // Web',
-      proj_portfolio_title: 'Personal Portfolio',
-      proj_portfolio_foot: 'Creative Developer Site with 3D Sculpture',
-
-      btn_details: 'Details',
-
-      cta_headline: 'Ready to <em>ascend</em> your<br />digital project?',
-      cta_btn: 'Get in Touch',
-      footer_copy: '© 2026 JimboDev Studio — Hungary. All rights reserved.',
-
-      modal_overview: '01 // Overview',
-      modal_architecture: '02 // Architecture & Tech',
-      modal_highlights: '03 // Key Highlights',
-      modal_close: 'Close (Esc)',
-
-      pet_throw_btn: 'Throw bone!',
-      pet_score_label: 'Bones:',
-      pet_hint: 'Click the ground or the button to throw a bone for Suzy!',
-      carousel_tag: 'SECRET EASTER EGG',
-      carousel_title: 'Meet Suzy 🐾',
-      carousel_hint: 'Click any photo to focus • Auto-rotates'
-    },
+/* ==========================================================================
+   JIMBO DEV // ARCHITECTURAL EDITORIAL PORTFOLIO (2026)
+   Pure Vanilla JS — Zero Dependencies — 60fps Craft
+   ========================================================================== */
+
+(() => {
+  'use strict';
+
+  // --------------------------------------------------------------------------
+  // 1. I18N DICTIONARY (HU / EN)
+  // --------------------------------------------------------------------------
+  const I18N = {
     hu: {
+      status_available: 'ELÉRHETŐ',
+      nav_work: 'Munkák',
+      nav_lab: 'Lab',
       nav_about: 'Rólam',
-      nav_services: 'Szolgáltatások',
-      nav_work: 'Munkáink',
       nav_contact: 'Kapcsolat',
-      nav_cta: 'Kapcsolatfelvétel',
-
-      hero_headline: 'A digitális márkák<br />következő <em>generációját</em> építjük.',
-      hero_scroll: 'Görgess a felfedezéshez',
-      hero_desc: 'A JimboDev egy prémium magyar digitális stúdió, amely egyedi webes élményekre, <strong>nagy teljesítményű FiveM scriptekre</strong> és precíz UI/UX rendszerekre specializálódott—ambiciózus alkotókkal és közösségekkel együttműködve a valódi hatásért.',
-
-      manifesto_tag: '01 // STÚDIÓ MANIFESZTUM',
-      manifesto_text: '<span class="hi">A modern digitális világra</span> specializálódott mérnöki munka. A <span class="hi">díjnyertes webes platformoktól</span> és interaktív <span class="hi">UI/UX design rendszerektől</span> a nulla késleltetésű <span class="hi">FiveM NUI és Lua ökoszisztémákig</span>, amelyek új szintre emelik a játékszervereket.',
-      stat_label_1: 'Alapjárat Resmon',
-      stat_label_2: 'NUI & Web Mozgás',
-      stat_label_3: 'Egyedi Architektúra',
-
-      bento_tag: '02 // KÉPESSÉGEK & PROJEKTEK',
-      bento_headline: 'Vezető Innovátorok és<br /><em>Alkotók</em> Bizalmával.',
-      bento_sub: 'Három alappillér ötvözve a harcedzett fullstack és FiveM mérnökséggel.',
-
-      pillar_1_badge: 'Alappillér 01',
-      pillar_1_title: 'Webdesign & Fejlesztés',
-      pillar_1_foot: 'Egyedi HTML/CSS/JS, WebGL és modern portfóliók',
-
-      pillar_2_badge: 'Alappillér 02',
-      pillar_2_title: 'FiveM Scriptek',
-      pillar_2_foot: 'Lua, JS, SQL, ESX Legacy és egyedi NUI rendszerek',
-
-      pillar_3_badge: 'Alappillér 03',
-      pillar_3_title: 'UI / UX Design',
-      pillar_3_foot: 'Design rendszerek, in-game HUD-ok és prototípusok',
-
-      proj_nocturne_badge: 'FiveM // Játékszerver',
-      status_paused: 'Szünetel',
-      proj_nocturne_foot: 'Egyedi Roleplay szerver & NUI ökoszisztéma',
-
-      proj_gasztro_badge: 'Vizsgamunka // Web',
-      proj_gasztro_foot: 'Gasztronómiai platform & vizsgaremek',
-
-      proj_portfolio_badge: 'Portfólió // Web',
-      proj_portfolio_title: 'Saját Portfólió',
-      proj_portfolio_foot: 'Kreatív fejlesztői weboldal 3D szoborral',
-
-      btn_details: 'Részletek',
-
-      cta_headline: 'Készen állsz <em>új szintre emelni</em><br />a digitális projekted?',
-      cta_btn: 'Lépjünk Kapcsolatba',
-      footer_copy: '© 2026 JimboDev Stúdió — Magyarország. Minden jog fenntartva.',
-
-      modal_overview: '01 // Áttekintés',
-      modal_architecture: '02 // Architektúra & Technológia',
-      modal_highlights: '03 // Kiemelt Tulajdonságok',
-      modal_close: 'Bezárás (Esc)',
-
-      pet_throw_btn: 'Dobj csontot!',
-      pet_score_label: 'Csontok:',
-      pet_hint: 'Kattints a földre vagy a gombra egy csont dobásához Suzy-nak!',
-      carousel_tag: 'TITKOS EASTER EGG',
-      carousel_title: 'Ismerd meg Suzy-t 🐾',
-      carousel_hint: 'Kattints egy képre a fókuszáláshoz • Automatikus forgás'
+      hero_role: 'KREATÍV FEJLESZTŐ & UI/UX MÉRNÖK',
+      hero_l1: 'ÉPÍTEK',
+      hero_l2: 'tapintható',
+      hero_l3: 'WEBES <span class="accent-dot">·</span> FELÜLETEKET',
+      hero_desc: 'Jimbo vagyok — fejlesztő és dizájner Budapestről. Felesleges sallangok helyett gyors, karakteres weboldalakat, egyedi felületeket és működő rendszereket készítek nulláról.',
+      metric_focus_lbl: 'FÓKUSZ',
+      metric_focus_val: 'Frontend, UI/UX, FiveM & Edge',
+      metric_stack_lbl: 'STÍLUS',
+      metric_stack_val: 'Vanilla JS, 60fps, Zero Bloat',
+      hero_cta_work: 'Válogatott munkák',
+      hero_cta_contact: 'Projekt indítása',
+      work_tag: 'VÁLOGATOTT MUNKÁK',
+      work_note: 'Kattints bármelyik sorra a részletes esettanulmányért.',
+      col_project: 'PROJEKT',
+      col_role: 'SZEREP',
+      col_year: 'ÉV',
+      p1_sub: 'Gasztronómiai webes platform',
+      p1_role: 'Full-Stack · Vizsgaremek',
+      p2_sub: 'Egyedi FiveM szerepjáték szerver & store',
+      p2_role: 'Lua · UI · Webshop',
+      p3_sub: 'Portfólió, Cloudflare Workers & Discord Bot',
+      p3_role: 'Creative Dev · Edge API',
+      open_case_study: 'Esettanulmány megnyitása',
+      lab_tag: 'INTERAKTÍV KÍSÉRLET // LAB',
+      lab_note: 'Húzd az egeret a vászon felett — valós idejű 2D grafikai motor, külső könyvtár nélkül.',
+      lab_source: 'FORRÁS',
+      lab_src_field: 'Hullámmező',
+      lab_renderer: 'RENDER MÓD',
+      lab_density: 'RÁCS SŰRŰSÉG',
+      lab_speed: 'MOZGÁS SEBESSÉG',
+      lab_copy: 'ASCII Képkocka Másolása',
+      lab_caption: 'Valós idejű képpont-fényesség kvantálás karakter- és raszterrácsra, egér-interakciós mezőtorzítással.',
+      about_tag: 'RÓLAM & TECHNOLÓGIA',
+      about_note: 'Kód, tipográfia és precíz mérnöki kivitelezés.',
+      about_heading: 'Olyan felületeket tervezek, amiknek <span class="serif-italic">súlya és karaktere</span> van.',
+      about_body: 'Nem hiszek a sablonos, tucat-kinézetű weboldalakban. Legyen szó portfólióról, webalkalmazásról vagy FiveM játékszerver UI-ról, minden részletnél az a célom, hogy villámgyorsan fusson, reszponzív legyen, és azonnal megjegyezhető vizuális élményt adjon.',
+      princ_1_t: 'Zéró felesleg',
+      princ_1_d: 'Tiszta, gyors kliensoldali kód felesleges keretrendszerek és akadozó animációk nélkül.',
+      princ_2_t: 'Célzott mozgás',
+      princ_2_d: 'A mikro-interakciók a felhasználói élményt szolgálják, nem akadályozzák a böngészést vagy a görgetést.',
+      princ_3_t: 'Teljes körű kivitelezés',
+      princ_3_d: 'A UI/UX ötlettől a Cloudflare Workers backendig és a Discord integrációkig mindent egy kézben tartok.',
+      stack_title: 'TECHNIKAI INDEX',
+      cat_fe: 'FRONTEND & UI',
+      cat_be: 'BACKEND & EDGE',
+      cat_game: 'GAME & TOOLING',
+      cat_loc: 'LOKÁCIÓ',
+      loc_val: 'Budapest, Magyarország (CET / UTC+1)',
+      suzy_role: 'Chief Morale Officer',
+      contact_tag: 'KAPCSOLATFELVÉTEL',
+      contact_note: 'Válaszidő általában 24 órán belül.',
+      contact_heading: 'INDÍTSUNK EGY <span class="serif-italic">közös</span> PROJEKTET.',
+      contact_copy: 'Van egy weboldal, webalkalmazás vagy egyedi FiveM felület ötleted? Küldj üzenetet közvetlenül a Discord rendszerembe az űrlapon, vagy keress az alábbi csatornákon.',
+      btn_copy_short: 'MÁSOLÁS',
+      form_type_lbl: '01 / PROJEKT TÍPUSA',
+      opt_web: 'Weboldal',
+      opt_app: 'Webapp / SaaS',
+      opt_fivem: 'FiveM / UI',
+      opt_ui: 'UI/UX Dizájn',
+      form_time_lbl: '02 / IDŐZÍTÉS',
+      time_asap: '1–2 hét (ASAP)',
+      time_month: '1 hónapon belül',
+      time_flex: 'Rugalmas',
+      form_name_lbl: '03 / NEVED *',
+      form_contact_lbl: '04 / ELÉRHETŐSÉG *',
+      form_note_lbl: '05 / RÖVID LEÍRÁS (OPCIONÁLIS)',
+      ph_name: 'Neved / Beceneved',
+      ph_contact: 'Discord vagy E-mail',
+      ph_note: 'Mesélj pár sorban a projektről, stílusról vagy célokról...',
+      btn_send_discord: 'Küldés Discordra',
+      btn_copy_brief: 'Összegzés másolása',
+      footer_cmd: 'NYOMJ ⌘K-T A GYORSMENÜHÖZ',
+      back_top: 'VISSZA A TETEJÉRE ↑'
+    },
+    en: {
+      status_available: 'AVAILABLE',
+      nav_work: 'Work',
+      nav_lab: 'Lab',
+      nav_about: 'About',
+      nav_contact: 'Contact',
+      hero_role: 'CREATIVE DEVELOPER & INTERFACE ENGINEER',
+      hero_l1: 'CRAFTING',
+      hero_l2: 'tactile',
+      hero_l3: 'DIGITAL <span class="accent-dot">·</span> INTERFACES',
+      hero_desc: 'I am Jimbo — a developer and designer from Budapest. Instead of bloated templates, I build fast, distinctive websites, custom UI systems, and end-to-end software from scratch.',
+      metric_focus_lbl: 'FOCUS',
+      metric_focus_val: 'Frontend, UI/UX, FiveM & Edge',
+      metric_stack_lbl: 'ETHOS',
+      metric_stack_val: 'Vanilla JS, 60fps, Zero Bloat',
+      hero_cta_work: 'Selected work',
+      hero_cta_contact: 'Start a project',
+      work_tag: 'SELECTED WORKS',
+      work_note: 'Click any row to inspect the full case study.',
+      col_project: 'PROJECT',
+      col_role: 'ROLE',
+      col_year: 'YEAR',
+      p1_sub: 'Gastronomic web platform',
+      p1_role: 'Full-Stack · Capstone',
+      p2_sub: 'Custom FiveM roleplay server & webshop',
+      p2_role: 'Lua · UI · Storefront',
+      p3_sub: 'Portfolio, Cloudflare Workers & Discord Bot',
+      p3_role: 'Creative Dev · Edge API',
+      open_case_study: 'Open case study',
+      lab_tag: 'CREATIVE CODING // LAB',
+      lab_note: 'Move your pointer over the canvas — real-time 2D graphics engine, zero libraries.',
+      lab_source: 'SOURCE',
+      lab_src_field: 'Wave Field',
+      lab_renderer: 'RENDER MODE',
+      lab_density: 'GRID DENSITY',
+      lab_speed: 'MOTION SPEED',
+      lab_copy: 'Copy ASCII Frame',
+      lab_caption: 'Real-time pixel luminance quantization into character and halftone grids with pointer field distortion.',
+      about_tag: 'ABOUT & TECHNOLOGY',
+      about_note: 'Code, typography, and deliberate engineering.',
+      about_heading: 'I design interfaces with <span class="serif-italic">weight and character</span>.',
+      about_body: 'I do not believe in generic, cookie-cutter websites. Whether it is a personal portfolio, a web app, or a custom FiveM server UI, my goal is sub-second speed, crisp responsiveness, and a visual identity people remember.',
+      princ_1_t: 'Zero bloat',
+      princ_1_d: 'Lean, fast client-side engineering without heavy frameworks or sluggish scroll-jacking.',
+      princ_2_t: 'Purposeful motion',
+      princ_2_d: 'Micro-interactions clarify state and elevate feel without ever fighting native browser ergonomics.',
+      princ_3_t: 'End-to-end ownership',
+      princ_3_d: 'From typography and layout systems to Cloudflare Workers proxies and Discord bot automation.',
+      stack_title: 'TECHNICAL INDEX',
+      cat_fe: 'FRONTEND & UI',
+      cat_be: 'BACKEND & EDGE',
+      cat_game: 'GAME & TOOLING',
+      cat_loc: 'LOCATION',
+      loc_val: 'Budapest, Hungary (CET / UTC+1)',
+      suzy_role: 'Chief Morale Officer',
+      contact_tag: 'GET IN TOUCH',
+      contact_note: 'Typical response time within 24 hours.',
+      contact_heading: 'START A <span class="serif-italic">direct</span> CONVERSATION.',
+      contact_copy: 'Have a website, web application, or custom FiveM interface in mind? Dispatch a brief straight to my Discord system below, or reach out directly.',
+      btn_copy_short: 'COPY',
+      form_type_lbl: '01 / PROJECT TYPE',
+      opt_web: 'Website',
+      opt_app: 'Web App / SaaS',
+      opt_fivem: 'FiveM / UI',
+      opt_ui: 'UI/UX Design',
+      form_time_lbl: '02 / TIMELINE',
+      time_asap: '1–2 weeks (ASAP)',
+      time_month: 'Within 1 month',
+      time_flex: 'Flexible',
+      form_name_lbl: '03 / YOUR NAME *',
+      form_contact_lbl: '04 / CONTACT *',
+      form_note_lbl: '05 / BRIEF DETAILS (OPTIONAL)',
+      ph_name: 'Your name or handle',
+      ph_contact: 'Discord tag or Email',
+      ph_note: 'Tell me briefly about the project, vibe, or goals...',
+      btn_send_discord: 'Send to Discord',
+      btn_copy_brief: 'Copy summary',
+      footer_cmd: 'PRESS ⌘K FOR COMMAND PALETTE',
+      back_top: 'BACK TO TOP ↑'
     }
   };
 
-  let currentLang = 'en';
-  let activeProjectId = null;
-
-  function applyLanguage(lang) {
-    currentLang = lang;
-    const dict = i18n[lang] || i18n.en;
-
-    document.documentElement.lang = lang;
-
-    document.querySelectorAll('[data-i18n]').forEach((el) => {
-      const key = el.getAttribute('data-i18n');
-      if (dict[key] !== undefined) {
-        el.textContent = dict[key];
-      }
-    });
-
-    document.querySelectorAll('[data-i18n-html]').forEach((el) => {
-      const key = el.getAttribute('data-i18n-html');
-      if (dict[key] !== undefined) {
-        el.innerHTML = dict[key];
-      }
-    });
-
-    const optEn = document.getElementById('opt-en');
-    const optHu = document.getElementById('opt-hu');
-    if (optEn && optHu) {
-      if (lang === 'en') {
-        optEn.classList.add('active');
-        optHu.classList.remove('active');
-      } else {
-        optHu.classList.add('active');
-        optEn.classList.remove('active');
-      }
-    }
-
-    if (modal && modal.classList.contains('active') && activeProjectId) {
-      renderModal(activeProjectId);
-    }
-
-    try {
-      localStorage.setItem('jimbodev_demo_lang', lang);
-    } catch (e) {}
-  }
-
-  const langToggleBtn = document.getElementById('lang-toggle');
-  if (langToggleBtn) {
-    langToggleBtn.addEventListener('click', () => {
-      const nextLang = currentLang === 'en' ? 'hu' : 'en';
-      applyLanguage(nextLang);
-    });
-
-    try {
-      const savedLang = localStorage.getItem('jimbodev_demo_lang');
-      if (savedLang && i18n[savedLang]) {
-        applyLanguage(savedLang);
-      }
-    } catch (e) {}
-  }
-
-  /* ==========================================================================
-     5. PROJECT DETAILS CASE STUDY MODAL
-     ========================================================================== */
-  const projectData = {
+  // --------------------------------------------------------------------------
+  // 2. REAL PROJECTS DATA
+  // --------------------------------------------------------------------------
+  const PROJECTS = {
     gasztrotukor: {
-      macTitle: "gasztrotukor.md",
-      title: {
-        en: "Gasztrotükör",
-        hu: "Gasztrotükör"
+      index: '01',
+      file: 'gasztrotukor.hu',
+      title: 'Gasztrotükör',
+      year: '2025',
+      status: { hu: 'ELKÉSZÜLT', en: 'SHIPPED' },
+      role: { hu: 'Full-Stack & UI', en: 'Full-Stack & UI' },
+      stack: ['HTML5', 'CSS3', 'JavaScript', 'SQL', 'UI/UX'],
+      summary: {
+        hu: 'Iskolai vizsgaremekként elkészített teljes körű gasztronómiai webes platform recept- és étteremkezeléssel.',
+        en: 'Full-stack gastronomic web platform built as a graduation capstone project with structured editorial layouts.'
       },
-      tagline: {
-        en: "Gastronomy web platform & recipe catalog developed as a graduation masterpiece",
-        hu: "Gasztronómiai webes platform & receptkatalógus iskolai vizsgaremekként"
-      },
-      badges: ["HTML5", "CSS3", "JavaScript", "PHP", "MySQL", "UI/UX", "Exam Masterpiece"],
-      overview: {
-        en: "Gasztrotükör is a comprehensive recipe catalog and culinary showcase web application created as a school exam masterpiece. The goal was to build a modern, responsive, and blazing-fast interface that guides users through recipes step-by-step with rich gastronomic tips.",
-        hu: "A Gasztrotükör egy átfogó receptkatalógus és ételismertető weboldal, amelyet iskolai vizsgaremekként készítettem. A cél egy olyan modern, reszponzív és gyors felület létrehozása volt, amely a receptek lépésről lépésre történő bemutatása mellett részletes konyhaművészeti és gasztronómiai ismereteket ad át a felhasználóknak."
+      challenge: {
+        hu: 'Egy átlátható, gyors és mobilbarát gasztronómiai felület megalkotása szigorú vizsgakövetelmények és teljes dokumentáció mellett.',
+        en: 'Designing and engineering a fast, mobile-first culinary platform complete with technical documentation and database integration.'
       },
       architecture: {
-        en: "Classic client-server architecture with optimized database querying for rapid recipe search and filtering. Fully responsive layout utilizing clean semantic HTML5 and modern CSS Grid/Flexbox layouts.",
-        hu: "Klasszikus kliens-szerver architektúra, optimalizált adatbázis-lekérdezésekkel a gyors ételkereséshez és szűréshez. Reszponzív, mobilbarát elrendezés tiszta szemantikus HTML5 elemekkel és modern CSS rácsrendszerrel (CSS Grid / Flexbox)."
+        hu: 'Moduláris frontend felépítés, tiszta adatbázis-séma, reszponzív komponensrendszer és részletes műszaki dokumentáció.',
+        en: 'Modular frontend architecture, normalized relational schema, responsive layouts, and comprehensive specification PDF.'
       },
       highlights: {
-        en: "Category-based recipe filtering, detailed ingredient and portion calculations, print-friendly styling, and comprehensive examination documentation.",
-        hu: "Kategóriánkénti receptkeresés, részletes alapanyag- és adagkalkuláció, nyomtatóbarát nézet, valamint letisztult vizsgaremek dokumentáció."
+        hu: [
+          'Teljes körű reszponzív megjelenés mobilra és asztali gépre',
+          'Strukturált adatkezelés és kereshető tartalmi modulok',
+          'Részletes PDF vizsgadokumentáció a teljes rendszerről'
+        ],
+        en: [
+          'Fully responsive interface across mobile and desktop viewports',
+          'Structured data layer with searchable culinary modules',
+          'Complete architectural PDF documentation'
+        ]
       },
-      actionPrimary: {
-        url: "../src/GasztroTükör vizsgaremek.pdf",
-        text: {
-          en: "View Exam PDF ↗",
-          hu: "Vizsgaremek PDF Megnyitása ↗"
-        },
-        target: "_blank"
-      }
+      specimen: `// gasztrotukor.hu — architecture
+const platform = {
+  domain: "gastronomy",
+  type: "capstone_exam_project",
+  views: ["recipes", "venues", "reviews"],
+  responsive: true
+};`,
+      links: [
+        { label: { hu: 'Vizsgaremek PDF ↗', en: 'Read Spec PDF ↗' }, href: '../src/GasztroT%C3%BCk%C3%B6r%20vizsgaremek.pdf', primary: true }
+      ]
     },
     nocturne: {
-      macTitle: "nocturnerp.lua",
-      title: {
-        en: "Nocturne Roleplay",
-        hu: "Nocturne Roleplay"
+      index: '02',
+      file: 'nocturnerp.lua',
+      title: 'Nocturne RP',
+      year: '2025',
+      status: { hu: 'SZÜNETEL', en: 'PAUSED' },
+      role: { hu: 'FiveM & Webshop', en: 'FiveM & Storefront' },
+      stack: ['Lua', 'FiveM', 'JavaScript', 'HTML/CSS', 'UI Design'],
+      summary: {
+        hu: 'Egyedi FiveM Roleplay szerver projekt saját NUI felületekkel és dedikált közösségi webshoppal.',
+        en: 'Custom FiveM Roleplay server ecosystem featuring bespoke in-game NUI interfaces and a dedicated community webshop.'
       },
-      tagline: {
-        en: "Custom FiveM (GTA V) multiplayer roleplay game server architecture",
-        hu: "Egyedi FiveM (GTA V) multiplayer szerepjáték szerver architektúra"
-      },
-      badges: ["Lua", "FiveM API", "MySQL", "JavaScript", "Custom NUI", "Game Server"],
-      overview: {
-        en: "Nocturne RP is a custom GTA V-based multiplayer roleplay server. All gameplay logic, player progression, and economy systems were designed from the ground up with a strict focus on high client FPS and lag-free network synchronization.",
-        hu: "A Nocturne RP egy egyedi, GTA V alapú multiplayer szerepjáték-szerver, amelynek teljes szerveroldali és kliensoldali játékmeneti logikáját a nulláról terveztük meg és implementáltuk. Kiemelt fókusz volt a maximális kliensoldali FPS megtartása és a lag-mentes szinkronizáció."
+      challenge: {
+        hu: 'A legtöbb FiveM szerver sablonos, lassú felületeket használ. A cél egy egységes, sötét tónusú, nagy teljesítményű vizuális világ volt.',
+        en: 'Most roleplay servers rely on fragmented, sluggish UI kits. The goal was a cohesive, low-latency visual identity from web to in-game.'
       },
       architecture: {
-        en: "Modular Lua script architecture with non-blocking async database operations. In-game interfaces run as hardware-accelerated HTML5/CSS/JavaScript NUI panels directly within the game engine for a sleek, immersive HUD.",
-        hu: "Moduláris Lua script-rendszer aszinkron adatbázis-műveletekkel. A felhasználói felületek modern HTML5/CSS/JavaScript alapú NUI (Native UI) panelekként futnak a játékmotoron belül, biztosítva az immerszív, egyedi HUD-ot és paneleket."
+        hu: 'Optimalizált Lua kliens/szerver szkriptek, eseményvezérelt NUI hidak és önálló kliensoldali webshop felület.',
+        en: 'Optimized Lua client/server scripts, event-driven NUI bridges, and a standalone storefront web app.'
       },
       highlights: {
-        en: "Custom dynamic economy, persistent vehicle systems, tailored inventory, and custom interaction radial menus. Currently on hold for engine refactoring.",
-        hu: "Egyedi gazdasági és járműkezelő rendszerek, optimalizált szinkronizáció, saját leltár és interakciós felület. A fejlesztés jelenleg szünetel az architektúra továbbfejlesztése miatt."
+        hu: [
+          'Egyedi tervezésű Nocturne Store webes felület',
+          'Alacsony erőforrás-igényű Lua és NUI szkriptek',
+          'Egységes arculat a weboldal és a játékszerver között'
+        ],
+        en: [
+          'Custom-designed Nocturne Store storefront',
+          'Low-overhead Lua and NUI gameplay interfaces',
+          'Unified visual language across web and in-game HUDs'
+        ]
       },
-      actionPrimary: {
-        url: "../nocturnedev/",
-        text: {
-          en: "NocturneDev Store ↗",
-          hu: "NocturneDev Webshop ↗"
-        },
-        target: "_blank"
-      },
-      statusBadge: {
-        en: "Development Paused",
-        hu: "Fejlesztés szünetel"
-      }
+      specimen: `-- nocturnerp.lua — NUI bridge
+RegisterNUICallback("checkout", function(data, cb)
+  TriggerServerEvent("nocturne:syncOrder", data.id)
+  cb({ ok = true, latency = "4ms" })
+end)`,
+      links: [
+        { label: { hu: 'Nocturne Store ↗', en: 'Open Nocturne Store ↗' }, href: '../nocturnedev/', primary: true }
+      ]
     },
-    portfolio: {
-      macTitle: "jimbodev.md",
-      title: {
-        en: "Jimbo Dev Portfolio",
-        hu: "Jimbo Dev Portfólió"
+    jimbodev: {
+      index: '03',
+      file: 'jimbodev.hu',
+      title: 'Jimbo Dev Systems',
+      year: '2026',
+      status: { hu: 'AKTÍV', en: 'LIVE' },
+      role: { hu: 'Creative Dev & Edge', en: 'Creative Dev & Edge' },
+      stack: ['Vanilla JS', 'Cloudflare Workers', 'Discord.py', 'Canvas 2D'],
+      summary: {
+        hu: 'Saját portfólió ökoszisztéma rejtett Cloudflare Worker proxykkal, élő Spotify állapottal és interaktív Discord ajánlatkérő bottal.',
+        en: 'Personal portfolio ecosystem powered by Cloudflare Worker edge proxies, live Spotify telemetry, and an interactive Discord inquiry bot.'
       },
-      tagline: {
-        en: "Creative developer website with real-time 3D metallic sculpture and fluid aesthetics",
-        hu: "Kreatív fejlesztői weboldal valós idejű 3D fém/króm szoborral és folyékony esztétikával"
-      },
-      badges: ["Vanilla JS", "HTML5 Canvas", "Procedural 3D Math", "Scroll Choreography", "Dark Chrome UI"],
-      overview: {
-        en: "My personal developer portfolio designed and built to the highest visual standards of modern creative web development. It showcases technical precision and fluid aesthetics without heavy external dependencies, running entirely on pure Vanilla code.",
-        hu: "A bemutatkozó weboldalam, amelyet a modern kreatív webfejlesztés legmagasabb vizuális elvárásai szerint építettem. Célja a technikai precizitás és a magával ragadó vizuális esztétika ötvözése külső nehéz keretrendszerek nélkül, 100%-ban tiszta Vanilla kód alapon."
+      challenge: {
+        hu: 'Statikus GitHub Pages oldalról biztonságos backend integrációk futtatása API kulcsok és webhook URL-ek kiszivárgása nélkül.',
+        en: 'Running secure backend integrations from a static GitHub Pages deployment without exposing webhook URLs or API secrets.'
       },
       architecture: {
-        en: "Ultra-optimized HTML5 2D Canvas featuring real-time 3D toroidal rib sculpture, camera state interpolation, depth fading, and rock-solid 60–120 FPS performance across devices.",
-        hu: "Ultra-optimalizált HTML5 2D Canvas valós idejű 3D toroid rib szoborral, kamera-állapot interpolációval, mélységélességgel és sima 60–120 FPS rendereléssel minden eszközön."
+        hu: 'Cloudflare Workers edge végpontok CORS védelemmel, Google Cloud VM-en futó Python discord.py bottal és interaktív elfogadó/elutasító gombokkal.',
+        en: 'CORS-protected Cloudflare Workers forwarding payloads to a Google Cloud VM Python discord.py bot with persistent action buttons.'
       },
       highlights: {
-        en: "Procedural metallic highlights and specular shading, scroll-choreographed camera movement, elegant typography, and a clean dark bento system.",
-        hu: "Procedurális fémfény és specular árnyalás, görgetés-vezérelt kamera koreográfia, elegáns tipográfia és letisztult sötét bento rendszer."
+        hu: [
+          'Webhook elrejtés dedikált Cloudflare Worker proxyval',
+          'Interaktív ✅ Megválaszolva / ❌ Elutasítva gombok Discordon',
+          'Nulla build-step, 60fps natív Canvas grafika és gyors betöltés'
+        ],
+        en: [
+          'Webhook secrecy via dedicated Cloudflare Worker proxy',
+          'Interactive persistent action buttons in Discord channels',
+          'Zero build pipeline, 60fps native Canvas visuals'
+        ]
       },
-      actionPrimary: {
-        url: "https://github.com/jimbodev11",
-        text: {
-          en: "GitHub Source ↗",
-          hu: "GitHub Forráskód ↗"
-        },
-        target: "_blank"
-      }
+      specimen: `// worker.js — Discord Edge Proxy
+export default {
+  async fetch(req, env) {
+    return fetch(env.DISCORD_WEBHOOK, {
+      method: "POST", body: await req.text()
+    });
+  }
+};`,
+      links: [
+        { label: { hu: 'GitHub Profil ↗', en: 'GitHub Profile ↗' }, href: 'https://github.com/jimbodev11', primary: true },
+        { label: { hu: 'Főoldal ↗', en: 'Main Site ↗' }, href: '../', primary: false }
+      ]
     }
   };
 
-  const modal = document.getElementById('project-modal');
-  const modalBody = document.getElementById('modal-body');
-  const modalTitle = document.getElementById('modal-mac-title');
-  const modalCloseBtn = document.getElementById('modal-close-btn');
-  const modalBackdrop = document.getElementById('modal-backdrop');
+  // --------------------------------------------------------------------------
+  // 3. STATE & HELPERS
+  // --------------------------------------------------------------------------
+  let currentLang = localStorage.getItem('jimbo_demo_lang') || 'hu';
+  let currentTheme = localStorage.getItem('jimbo_demo_theme') || 'obsidian';
+  let activeProjectKey = 'gasztrotukor';
+  let toastTimer = null;
 
-  function renderModal(projectId) {
-    const data = projectData[projectId];
-    if (!data || !modalBody) return;
+  const toastEl = document.getElementById('toast');
+  function showToast(msg) {
+    if (!toastEl) return;
+    clearTimeout(toastTimer);
+    toastEl.textContent = msg;
+    toastEl.classList.add('show');
+    toastTimer = setTimeout(() => toastEl.classList.remove('show'), 2600);
+  }
 
-    activeProjectId = projectId;
-    const dict = i18n[currentLang] || i18n.en;
-
-    if (modalTitle) modalTitle.textContent = data.macTitle;
-
-    const badgesHtml = data.badges.map((b) => `<span>${b}</span>`).join('');
-
-    let actionBtnHtml = '';
-    if (data.actionPrimary) {
-      const primaryText = data.actionPrimary.text[currentLang] || data.actionPrimary.text.en;
-      actionBtnHtml = `<a href="${data.actionPrimary.url}" target="${data.actionPrimary.target || '_blank'}" rel="noopener noreferrer" class="modal-action-btn modal-btn-primary" data-hover>${primaryText}</a>`;
-    }
-    if (data.statusBadge) {
-      const badgeText = data.statusBadge[currentLang] || data.statusBadge.en;
-      actionBtnHtml += `<span class="modal-action-btn modal-btn-secondary" style="cursor: default; opacity: 0.75;">${badgeText}</span>`;
-    }
-
-    const titleText = data.title[currentLang] || data.title.en;
-    const taglineText = data.tagline[currentLang] || data.tagline.en;
-    const overviewText = data.overview[currentLang] || data.overview.en;
-    const archText = data.architecture[currentLang] || data.architecture.en;
-    const highText = data.highlights[currentLang] || data.highlights.en;
-
-    modalBody.innerHTML = `
-      <div class="modal-header-info">
-        <h2>${titleText}</h2>
-        <p class="modal-tagline">${taglineText}</p>
-        <div class="modal-badges">${badgesHtml}</div>
-      </div>
-      <div class="modal-section">
-        <h4>${dict.modal_overview}</h4>
-        <p>${overviewText}</p>
-      </div>
-      <div class="modal-section">
-        <h4>${dict.modal_architecture}</h4>
-        <p>${archText}</p>
-      </div>
-      <div class="modal-section">
-        <h4>${dict.modal_highlights}</h4>
-        <p>${highText}</p>
-      </div>
-      <div class="modal-actions">
-        ${actionBtnHtml}
-        <button type="button" class="modal-action-btn modal-btn-secondary" id="modal-body-close" data-hover>${dict.modal_close}</button>
-      </div>
-    `;
-
-    const bodyClose = document.getElementById('modal-body-close');
-    if (bodyClose) {
-      bodyClose.addEventListener('click', closeModal);
+  function applyTheme(theme) {
+    currentTheme = theme === 'paper' ? 'paper' : 'obsidian';
+    document.documentElement.setAttribute('data-theme', currentTheme);
+    localStorage.setItem('jimbo_demo_theme', currentTheme);
+    const metaTheme = document.querySelector('meta[name="theme-color"]');
+    if (metaTheme) metaTheme.setAttribute('content', currentTheme === 'paper' ? '#f4f1ea' : '#0a0a09');
+    const themeBtn = document.getElementById('theme-btn');
+    if (themeBtn) {
+      themeBtn.textContent = currentTheme === 'obsidian' ? 'PAPER' : 'DARK';
     }
   }
 
-  function openModal(projectId) {
-    if (!modal) return;
-    renderModal(projectId);
-    modal.classList.add('active');
-    modal.setAttribute('aria-hidden', 'false');
+  function applyLang(lang) {
+    currentLang = lang === 'en' ? 'en' : 'hu';
+    document.documentElement.lang = currentLang;
+    localStorage.setItem('jimbo_demo_lang', currentLang);
+    const dict = I18N[currentLang];
+
+    document.querySelectorAll('[data-i18n]').forEach(el => {
+      const key = el.getAttribute('data-i18n');
+      if (dict[key] !== undefined) el.innerHTML = dict[key];
+    });
+
+    document.querySelectorAll('[data-i18n-ph]').forEach(el => {
+      const key = el.getAttribute('data-i18n-ph');
+      if (dict[key] !== undefined) el.setAttribute('placeholder', dict[key]);
+    });
+
+    const langBtn = document.getElementById('lang-btn');
+    if (langBtn) langBtn.textContent = currentLang === 'hu' ? 'EN' : 'HU';
+
+    renderWorkPreview(activeProjectKey);
+    if (caseDrawer.classList.contains('open')) {
+      renderCaseDrawer(activeProjectKey);
+    }
+  }
+
+  // --------------------------------------------------------------------------
+  // 4. CLOCK, SCROLL PROGRESS, SCROLLSPY & MOBILE MENU
+  // --------------------------------------------------------------------------
+  const clockEl = document.getElementById('bp-clock');
+  function updateClock() {
+    if (!clockEl) return;
+    try {
+      const now = new Date();
+      clockEl.textContent = new Intl.DateTimeFormat('hu-HU', {
+        timeZone: 'Europe/Budapest',
+        hour: '2-digit',
+        minute: '2-digit',
+        second: '2-digit',
+        hour12: false
+      }).format(now);
+    } catch {
+      clockEl.textContent = new Date().toTimeString().slice(0, 8);
+    }
+  }
+  updateClock();
+  setInterval(updateClock, 1000);
+
+  const progressEl = document.getElementById('scroll-progress');
+  const navLinks = Array.from(document.querySelectorAll('.nav-link'));
+  const observedSections = ['work', 'lab', 'about', 'contact']
+    .map(id => document.getElementById(id))
+    .filter(Boolean);
+
+  function onScroll() {
+    const docH = document.documentElement.scrollHeight - window.innerHeight;
+    const pct = docH > 0 ? Math.min(100, Math.max(0, (window.scrollY / docH) * 100)) : 0;
+    if (progressEl) progressEl.style.width = `${pct.toFixed(2)}%`;
+
+    let activeId = '';
+    const offset = window.innerHeight * 0.35;
+    for (const sec of observedSections) {
+      const rect = sec.getBoundingClientRect();
+      if (rect.top <= offset && rect.bottom > 100) {
+        activeId = sec.id;
+      }
+    }
+    navLinks.forEach(a => {
+      a.classList.toggle('active', a.getAttribute('data-section') === activeId);
+    });
+  }
+  window.addEventListener('scroll', onScroll, { passive: true });
+  onScroll();
+
+  const mobileMenuBtn = document.getElementById('mobile-menu-btn');
+  const mobileDrawer = document.getElementById('mobile-drawer');
+  function setMobileMenu(open) {
+    if (!mobileMenuBtn || !mobileDrawer) return;
+    mobileMenuBtn.classList.toggle('open', open);
+    mobileMenuBtn.setAttribute('aria-expanded', String(open));
+    mobileDrawer.classList.toggle('open', open);
+    mobileDrawer.setAttribute('aria-hidden', String(!open));
+  }
+  if (mobileMenuBtn) {
+    mobileMenuBtn.addEventListener('click', () => {
+      setMobileMenu(!mobileDrawer.classList.contains('open'));
+    });
+  }
+  document.querySelectorAll('.mobile-link').forEach(link => {
+    link.addEventListener('click', () => setMobileMenu(false));
+  });
+
+  // --------------------------------------------------------------------------
+  // 5. WHISPER-QUIET AMBIENT ARCHITECTURAL DOT FIELD
+  // --------------------------------------------------------------------------
+  (() => {
+    const canvas = document.getElementById('ambient-grid');
+    if (!canvas) return;
+    const ctx = canvas.getContext('2d');
+    if (!ctx) return;
+
+    const prefersReduced = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+    let w = 0, h = 0, dpr = 1;
+    let mouse = { x: -9999, y: -9999, vx: 0, vy: 0 };
+
+    function resize() {
+      dpr = Math.min(window.devicePixelRatio || 1, 2);
+      w = window.innerWidth;
+      h = window.innerHeight;
+      canvas.width = Math.floor(w * dpr);
+      canvas.height = Math.floor(h * dpr);
+      ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+    }
+    resize();
+    window.addEventListener('resize', resize, { passive: true });
+
+    window.addEventListener('mousemove', e => {
+      mouse.vx = e.clientX - mouse.x;
+      mouse.vy = e.clientY - mouse.y;
+      mouse.x = e.clientX;
+      mouse.y = e.clientY;
+    }, { passive: true });
+
+    const spacing = 48;
+    let t = 0;
+
+    function draw() {
+      ctx.clearRect(0, 0, w, h);
+      const styles = getComputedStyle(document.documentElement);
+      const dotColor = styles.getPropertyValue('--canvas-dot').trim() || 'rgba(242,239,233,0.2)';
+      const accent = styles.getPropertyValue('--accent').trim() || '#e85d2a';
+
+      const cols = Math.ceil(w / spacing) + 1;
+      const rows = Math.ceil(h / spacing) + 1;
+      const scrollShift = (window.scrollY * 0.12) % spacing;
+
+      for (let r = 0; r < rows; r++) {
+        for (let c = 0; c < cols; c++) {
+          const bx = c * spacing;
+          const by = r * spacing - scrollShift;
+          const dx = bx - mouse.x;
+          const dy = by - mouse.y;
+          const dist = Math.hypot(dx, dy);
+          const radius = 150;
+
+          let ox = 0;
+          let oy = Math.sin(c * 0.35 + t) * 2.2;
+          let near = 0;
+
+          if (dist < radius && dist > 0.001) {
+            near = 1 - dist / radius;
+            const push = near * near * 14;
+            ox += (dx / dist) * push;
+            oy += (dy / dist) * push;
+          }
+
+          ctx.fillStyle = near > 0.45 ? accent : dotColor;
+          ctx.globalAlpha = near > 0.45 ? 0.55 : 0.6;
+          ctx.fillRect(bx + ox - 0.75, by + oy - 0.75, 1.5, 1.5);
+        }
+      }
+      ctx.globalAlpha = 1;
+
+      if (!prefersReduced) {
+        t += 0.012;
+        requestAnimationFrame(draw);
+      }
+    }
+    draw();
+  })();
+
+  // --------------------------------------------------------------------------
+  // 6. SELECTED WORKS PREVIEW & CASE STUDY SLIDE-OVER DRAWER
+  // --------------------------------------------------------------------------
+  const workRows = Array.from(document.querySelectorAll('.work-row'));
+  const previewFile = document.getElementById('preview-file');
+  const previewStatus = document.getElementById('preview-status');
+  const previewVisual = document.getElementById('preview-visual');
+  const previewSummary = document.getElementById('preview-summary');
+  const previewTags = document.getElementById('preview-tags');
+  const previewOpenBtn = document.getElementById('preview-open-btn');
+
+  const drawerBackdrop = document.getElementById('drawer-backdrop');
+  const caseDrawer = document.getElementById('case-drawer');
+  const drawerIndex = document.getElementById('drawer-index');
+  const drawerBody = document.getElementById('drawer-body');
+  const drawerCloseBtn = document.getElementById('drawer-close');
+
+  function renderWorkPreview(key) {
+    const p = PROJECTS[key];
+    if (!p) return;
+    activeProjectKey = key;
+
+    workRows.forEach(r => r.classList.toggle('active', r.getAttribute('data-project') === key));
+
+    if (previewFile) previewFile.textContent = p.file;
+    if (previewStatus) previewStatus.textContent = p.status[currentLang];
+    if (previewSummary) previewSummary.textContent = p.summary[currentLang];
+    if (previewVisual) {
+      previewVisual.innerHTML = `
+        <pre class="specimen-code">${escapeHtml(p.specimen)}</pre>
+        <span class="specimen-title-ghost">${escapeHtml(p.index)}</span>
+      `;
+    }
+    if (previewTags) {
+      previewTags.innerHTML = p.stack.map(s => `<span>${escapeHtml(s)}</span>`).join('');
+    }
+  }
+
+  function renderCaseDrawer(key) {
+    const p = PROJECTS[key];
+    if (!p || !drawerBody) return;
+    if (drawerIndex) drawerIndex.textContent = `CASE // ${p.index} — ${p.file.toUpperCase()}`;
+
+    const isEn = currentLang === 'en';
+    const linksHtml = p.links.map(l => `
+      <a href="${l.href}" target="_blank" rel="noopener noreferrer" class="${l.primary ? 'btn-primary' : 'btn-ghost'}">
+        ${escapeHtml(l.label[currentLang])}
+      </a>
+    `).join('');
+
+    drawerBody.innerHTML = `
+      <h2 class="drawer-title" id="drawer-title">${escapeHtml(p.title)}</h2>
+      <div class="drawer-meta-grid">
+        <div class="drawer-meta-item">
+          <span>${isEn ? 'YEAR' : 'ÉV'}</span>
+          <strong>${escapeHtml(p.year)}</strong>
+        </div>
+        <div class="drawer-meta-item">
+          <span>${isEn ? 'ROLE' : 'SZEREP'}</span>
+          <strong>${escapeHtml(p.role[currentLang])}</strong>
+        </div>
+        <div class="drawer-meta-item">
+          <span>${isEn ? 'STATUS' : 'ÁLLAPOT'}</span>
+          <strong>${escapeHtml(p.status[currentLang])}</strong>
+        </div>
+      </div>
+      <div class="drawer-section">
+        <h4>${isEn ? '01 / OVERVIEW' : '01 / ÁTTEKINTÉS'}</h4>
+        <p>${escapeHtml(p.summary[currentLang])}</p>
+      </div>
+      <div class="drawer-section">
+        <h4>${isEn ? '02 / CHALLENGE' : '02 / KIHÍVÁS'}</h4>
+        <p>${escapeHtml(p.challenge[currentLang])}</p>
+      </div>
+      <div class="drawer-section">
+        <h4>${isEn ? '03 / ARCHITECTURE' : '03 / ARCHITEKTÚRA'}</h4>
+        <p>${escapeHtml(p.architecture[currentLang])}</p>
+      </div>
+      <div class="drawer-section">
+        <h4>${isEn ? '04 / KEY HIGHLIGHTS' : '04 / FŐBB ELEMEK'}</h4>
+        <ul class="drawer-highlights">
+          ${p.highlights[currentLang].map(h => `<li>${escapeHtml(h)}</li>`).join('')}
+        </ul>
+      </div>
+      <div class="preview-tags">
+        ${p.stack.map(s => `<span>${escapeHtml(s)}</span>`).join('')}
+      </div>
+      <div class="drawer-links">${linksHtml}</div>
+    `;
+  }
+
+  function openCaseDrawer(key) {
+    renderWorkPreview(key);
+    renderCaseDrawer(key);
+    drawerBackdrop.classList.add('open');
+    drawerBackdrop.setAttribute('aria-hidden', 'false');
+    caseDrawer.classList.add('open');
+    caseDrawer.setAttribute('aria-hidden', 'false');
     document.body.style.overflow = 'hidden';
   }
 
-  function closeModal() {
-    if (!modal) return;
-    modal.classList.remove('active');
-    modal.setAttribute('aria-hidden', 'true');
+  function closeCaseDrawer() {
+    drawerBackdrop.classList.remove('open');
+    drawerBackdrop.setAttribute('aria-hidden', 'true');
+    caseDrawer.classList.remove('open');
+    caseDrawer.setAttribute('aria-hidden', 'true');
     document.body.style.overflow = '';
-    activeProjectId = null;
   }
 
-  document.addEventListener('click', (e) => {
-    if (e.target.closest('.project-ext-link')) return;
-
-    const trigger = e.target.closest('.modal-btn, [data-project]');
-    if (trigger) {
-      const pId = trigger.getAttribute('data-project');
-      if (pId && projectData[pId]) {
-        e.preventDefault();
-        openModal(pId);
-      }
-    }
+  workRows.forEach(row => {
+    const key = row.getAttribute('data-project');
+    row.addEventListener('mouseenter', () => renderWorkPreview(key));
+    row.addEventListener('focus', () => renderWorkPreview(key));
+    row.addEventListener('click', () => openCaseDrawer(key));
   });
 
-  if (modalCloseBtn) modalCloseBtn.addEventListener('click', closeModal);
-  if (modalBackdrop) modalBackdrop.addEventListener('click', closeModal);
+  if (previewOpenBtn) {
+    previewOpenBtn.addEventListener('click', () => openCaseDrawer(activeProjectKey));
+  }
+  if (drawerCloseBtn) drawerCloseBtn.addEventListener('click', closeCaseDrawer);
+  if (drawerBackdrop) drawerBackdrop.addEventListener('click', closeCaseDrawer);
 
-  window.addEventListener('keydown', (e) => {
-    if (e.key === 'Escape' && modal && modal.classList.contains('active')) {
-      closeModal();
-    }
-  });
-
-  /* ==========================================================================
-     6. MOBILE HAMBURGER & DRAWER CONTROLLER
-     ========================================================================== */
-  const hamburgerBtn = document.getElementById('hamburger-btn');
-  const mobileDrawer = document.getElementById('mobile-drawer');
-
-  function toggleMobileMenu(force) {
-    if (!hamburgerBtn || !mobileDrawer) return;
-    const shouldOpen = force !== undefined ? force : !mobileDrawer.classList.contains('active');
-
-    hamburgerBtn.classList.toggle('active', shouldOpen);
-    hamburgerBtn.setAttribute('aria-expanded', shouldOpen.toString());
-    mobileDrawer.classList.toggle('active', shouldOpen);
-    mobileDrawer.setAttribute('aria-hidden', (!shouldOpen).toString());
+  function escapeHtml(str) {
+    return String(str)
+      .replace(/&/g, '&amp;')
+      .replace(/</g, '&lt;')
+      .replace(/>/g, '&gt;')
+      .replace(/"/g, '&quot;');
   }
 
-  if (hamburgerBtn && mobileDrawer) {
-    hamburgerBtn.addEventListener('click', (e) => {
-      e.stopPropagation();
-      toggleMobileMenu();
-    });
-
-    mobileDrawer.querySelectorAll('a').forEach((link) => {
-      link.addEventListener('click', () => {
-        toggleMobileMenu(false);
-      });
-    });
-
-    document.addEventListener('click', (e) => {
-      if (!mobileDrawer.contains(e.target) && !hamburgerBtn.contains(e.target) && mobileDrawer.classList.contains('active')) {
-        toggleMobileMenu(false);
-      }
-    });
-
-    window.addEventListener('keydown', (e) => {
-      if (e.key === 'Escape' && mobileDrawer.classList.contains('active')) {
-        toggleMobileMenu(false);
-      }
-    });
-  }
-
-  /* ==========================================================================
-     7. SUZY PET MINIGAME
-     ========================================================================== */
+  // --------------------------------------------------------------------------
+  // 7. CREATIVE CODING LAB — REAL-TIME ASCII / HALFTONE / CONTOUR ENGINE
+  // --------------------------------------------------------------------------
   (() => {
-    const pet = document.querySelector('.pet-character');
-    const ground = document.getElementById('pet-ground');
-    const throwBtn = document.getElementById('pet-throw-btn');
-    const scoreVal = document.getElementById('pet-score-val');
-    const heartsEl = document.getElementById('pet-hearts');
-    if (!pet || !ground) return;
+    const canvas = document.getElementById('lab-canvas');
+    if (!canvas) return;
+    const ctx = canvas.getContext('2d');
+    if (!ctx) return;
 
-    const tooltipImg = document.getElementById('pet-tooltip-img');
-    const thoughtBubble = pet.querySelector('.pet-thought-bubble');
-    const suzyImages = [
-      '../img/suzy.jpg',
-      '../img/suzy7.JPEG',
-      '../img/suzy8.JPEG'
-    ];
+    const readoutEl = document.getElementById('lab-readout');
+    const coordsEl = document.getElementById('lab-coords');
+    const densityInput = document.getElementById('lab-density');
+    const densityVal = document.getElementById('lab-density-val');
+    const speedInput = document.getElementById('lab-speed');
+    const speedVal = document.getElementById('lab-speed-val');
+    const copyBtn = document.getElementById('lab-copy-btn');
 
-    let pos = Math.max(30, (ground.offsetWidth / 2) || 150);
-    let direction = 1;
-    let currentState = 'idle';
-    let isChasing = false;
-    let activeBone = null;
-    let targetBoneX = null;
-    let isCelebrating = false;
+    let source = 'field'; // 'field' | 'suzy'
+    let mode = 'ascii';   // 'ascii' | 'halftone' | 'contour'
+    let cellSize = 10;
+    let speed = 1.0;
+    let time = 0;
+    let pointer = { x: 0.5, y: 0.5, active: false };
+    let lastAsciiFrame = '';
 
-    let score = parseInt(localStorage.getItem('suzy_bones') || '0', 10);
-    if (scoreVal) scoreVal.textContent = score;
-
-    const updateHappiness = () => {
-      if (!heartsEl) return;
-      if (score >= 20) heartsEl.textContent = '🌟💖💖💖🌟';
-      else if (score >= 10) heartsEl.textContent = '💖💖💖💖💖';
-      else if (score >= 5) heartsEl.textContent = '❤️❤️❤️❤️';
-      else heartsEl.textContent = '❤️❤️❤️';
+    // Offscreen image sampler for Suzy.jpg
+    const sampleCanvas = document.createElement('canvas');
+    const sampleCtx = sampleCanvas.getContext('2d', { willReadFrequently: true });
+    let suzyPixels = null;
+    let suzyW = 0, suzyH = 0;
+    const suzyImg = new Image();
+    suzyImg.src = '../img/suzy.jpg';
+    suzyImg.onload = () => {
+      suzyW = 160;
+      suzyH = 120;
+      sampleCanvas.width = suzyW;
+      sampleCanvas.height = suzyH;
+      sampleCtx.drawImage(suzyImg, 0, 0, suzyW, suzyH);
+      try {
+        suzyPixels = sampleCtx.getImageData(0, 0, suzyW, suzyH).data;
+      } catch {
+        suzyPixels = null;
+      }
     };
-    updateHappiness();
 
-    pet.addEventListener('mouseenter', () => {
-      if (isChasing || isCelebrating) return;
-      const randImg = suzyImages[Math.floor(Math.random() * suzyImages.length)];
-      if (tooltipImg) tooltipImg.src = randImg;
-      currentState = Math.random() > 0.5 ? 'sit' : 'lay';
-      pet.className = `pet-character ${currentState}`;
-      pet.classList.remove('wants-bone');
+    let cw = 0, ch = 0, dpr = 1;
+    function resizeLab() {
+      const rect = canvas.parentElement.getBoundingClientRect();
+      dpr = Math.min(window.devicePixelRatio || 1, 2);
+      cw = Math.max(200, Math.floor(rect.width));
+      ch = Math.max(200, Math.floor(rect.height));
+      canvas.width = Math.floor(cw * dpr);
+      canvas.height = Math.floor(ch * dpr);
+      ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+    }
+    resizeLab();
+    window.addEventListener('resize', resizeLab, { passive: true });
+
+    canvas.addEventListener('mousemove', e => {
+      const rect = canvas.getBoundingClientRect();
+      pointer.x = (e.clientX - rect.left) / rect.width;
+      pointer.y = (e.clientY - rect.top) / rect.height;
+      pointer.active = true;
+      if (coordsEl) {
+        coordsEl.textContent = `X: ${pointer.x.toFixed(2)} Y: ${pointer.y.toFixed(2)}`;
+      }
+    }, { passive: true });
+
+    canvas.addEventListener('mouseleave', () => {
+      pointer.active = false;
     });
 
-    pet.addEventListener('mouseleave', () => {
-      if (isChasing || isCelebrating) return;
-      pet.classList.remove('wants-bone');
-      currentState = 'idle';
-      pet.className = `pet-character ${currentState}`;
+    // Segmented controls
+    document.querySelectorAll('#lab-source-group .seg-btn').forEach(btn => {
+      btn.addEventListener('click', () => {
+        document.querySelectorAll('#lab-source-group .seg-btn').forEach(b => b.classList.remove('active'));
+        btn.classList.add('active');
+        source = btn.getAttribute('data-source');
+        updateReadout();
+      });
     });
 
-    const showFloatingFeedback = (text, x) => {
-      const floatEl = document.createElement('div');
-      floatEl.className = 'pet-floating-heart';
-      floatEl.textContent = text;
-      floatEl.style.left = `${x}px`;
-      floatEl.style.bottom = '55px';
-      ground.appendChild(floatEl);
-      setTimeout(() => floatEl.remove(), 1000);
-    };
+    document.querySelectorAll('#lab-mode-group .seg-btn').forEach(btn => {
+      btn.addEventListener('click', () => {
+        document.querySelectorAll('#lab-mode-group .seg-btn').forEach(b => b.classList.remove('active'));
+        btn.classList.add('active');
+        mode = btn.getAttribute('data-mode');
+        updateReadout();
+      });
+    });
 
-    const throwBone = (targetX) => {
-      if (isCelebrating) return;
-
-      if (activeBone) {
-        activeBone.remove();
-        activeBone = null;
-      }
-
-      const groundWidth = ground.offsetWidth;
-      const clampedX = Math.max(20, Math.min(groundWidth - 40, targetX));
-
-      const bone = document.createElement('div');
-      bone.className = 'pet-bone';
-      bone.textContent = '🦴';
-      bone.style.left = `${clampedX}px`;
-      ground.appendChild(bone);
-
-      activeBone = bone;
-      targetBoneX = clampedX;
-      isChasing = true;
-      currentState = 'run';
-      pet.className = 'pet-character run';
-      pet.classList.remove('wants-bone');
-
-      if (thoughtBubble) {
-        thoughtBubble.textContent = '😋';
-        pet.classList.add('wants-bone');
-      }
-
-      direction = clampedX > pos ? 1 : -1;
-      pet.style.transform = `translateX(${pos}px) scaleX(${-direction})`;
-    };
-
-    if (throwBtn) {
-      throwBtn.addEventListener('click', (e) => {
-        e.stopPropagation();
-        const groundWidth = ground.offsetWidth;
-        let targetX;
-        if (pos < groundWidth / 2) {
-          targetX = pos + 90 + Math.random() * (groundWidth - pos - 140);
-        } else {
-          targetX = 35 + Math.random() * (pos - 80);
-        }
-        throwBone(targetX);
+    if (densityInput) {
+      densityInput.addEventListener('input', () => {
+        cellSize = parseInt(densityInput.value, 10);
+        if (densityVal) densityVal.textContent = `${cellSize}px`;
+        updateReadout();
       });
     }
 
-    ground.addEventListener('click', (e) => {
-      if (e.target.closest('.pet-character')) return;
-      const rect = ground.getBoundingClientRect();
-      const clickX = e.clientX - rect.left;
-      throwBone(clickX);
-    });
+    if (speedInput) {
+      speedInput.addEventListener('input', () => {
+        speed = parseFloat(speedInput.value);
+        if (speedVal) speedVal.textContent = `${speed.toFixed(1)}×`;
+      });
+    }
 
-    window.suzy = {
-      feed: (targetX) => {
-        const petArea = document.getElementById('pet-area');
-        if (petArea) petArea.scrollIntoView({ behavior: 'smooth', block: 'center' });
-        setTimeout(() => {
-          const gw = ground.offsetWidth || 500;
-          const x = typeof targetX === 'number' ? targetX : (pos < gw / 2 ? pos + 120 : pos - 120);
-          throwBone(x);
-        }, 350);
-        return "🦴 Csont eldobva! Nézd meg Suzy-t! / Bone thrown! Watch Suzy run!";
+    function updateReadout() {
+      if (readoutEl) {
+        readoutEl.textContent = `SRC: ${source.toUpperCase()} // MODE: ${mode.toUpperCase()} // CELL: ${cellSize}PX`;
       }
-    };
+    }
+    updateReadout();
 
-    const updatePet = () => {
-      if (isChasing || isCelebrating || pet.matches(':hover')) return;
+    if (copyBtn) {
+      copyBtn.addEventListener('click', async () => {
+        if (!lastAsciiFrame) return;
+        try {
+          await navigator.clipboard.writeText(lastAsciiFrame);
+          showToast(currentLang === 'en' ? 'ASCII frame copied to clipboard' : 'ASCII képkocka vágólapra másolva');
+        } catch {
+          showToast(currentLang === 'en' ? 'Copy failed' : 'Másolás sikertelen');
+        }
+      });
+    }
 
-      const rand = Math.random();
-      if (rand < 0.35) currentState = 'walk';
-      else if (rand < 0.55) currentState = 'sit';
-      else if (rand < 0.72) currentState = 'lay';
-      else if (rand < 0.82) currentState = 'bark';
-      else currentState = 'idle';
+    const ramp = ' .:-=+*#%@';
 
-      pet.className = `pet-character ${currentState}`;
-      if ((currentState === 'sit' || currentState === 'idle') && Math.random() < 0.25) {
-        if (thoughtBubble) thoughtBubble.textContent = '🦴';
-        pet.classList.add('wants-bone');
-      } else {
-        pet.classList.remove('wants-bone');
+    function sampleLuminance(nx, ny) {
+      const dx = nx - pointer.x;
+      const dy = ny - pointer.y;
+      const dist = Math.hypot(dx, dy);
+      const ripple = pointer.active ? Math.sin(dist * 24 - time * 4) * Math.max(0, 1 - dist * 2.4) * 0.35 : 0;
+
+      if (source === 'suzy' && suzyPixels) {
+        const sx = Math.min(suzyW - 1, Math.max(0, Math.floor((nx + ripple * 0.08) * suzyW)));
+        const sy = Math.min(suzyH - 1, Math.max(0, Math.floor((ny + ripple * 0.08) * suzyH)));
+        const idx = (sy * suzyW + sx) * 4;
+        const r = suzyPixels[idx];
+        const g = suzyPixels[idx + 1];
+        const b = suzyPixels[idx + 2];
+        const lum = (0.299 * r + 0.587 * g + 0.114 * b) / 255;
+        return Math.min(1, Math.max(0, lum + ripple * 0.25));
       }
 
-      if (currentState === 'walk' && Math.random() < 0.3) {
-        direction *= -1;
-      }
+      // Procedural topographic wave interference field
+      const v1 = Math.sin(nx * 7.5 + time * 1.1) * Math.cos(ny * 6.0 - time * 0.8);
+      const v2 = Math.sin((nx * 4.5 - ny * 5.2) + time * 0.7);
+      const v3 = Math.cos(Math.hypot(nx - 0.5, ny - 0.5) * 11 - time * 1.4);
+      const combined = (v1 + v2 + v3) / 3;
+      return Math.min(1, Math.max(0, (combined + 1) * 0.5 + ripple));
+    }
 
-      pet.style.transform = `translateX(${pos}px) scaleX(${-direction})`;
-    };
+    let isVisible = true;
+    const io = new IntersectionObserver(entries => {
+      isVisible = entries[0].isIntersecting;
+    }, { threshold: 0.05 });
+    io.observe(canvas);
 
-    setInterval(() => {
-      const groundWidth = ground.offsetWidth;
+    function renderLab() {
+      if (isVisible) {
+        const styles = getComputedStyle(document.documentElement);
+        const bg = styles.getPropertyValue('--bg').trim() || '#0a0a09';
+        const ink = styles.getPropertyValue('--ink').trim() || '#f2efe9';
+        const accent = styles.getPropertyValue('--accent').trim() || '#e85d2a';
 
-      if (isChasing && targetBoneX !== null && activeBone) {
-        const dist = targetBoneX - pos;
-        direction = dist > 0 ? 1 : -1;
+        ctx.fillStyle = bg;
+        ctx.fillRect(0, 0, cw, ch);
 
-        if (Math.abs(dist) <= 24) {
-          isChasing = false;
-          isCelebrating = true;
-          targetBoneX = null;
+        const cols = Math.floor(cw / cellSize);
+        const rows = Math.floor(ch / cellSize);
+        const asciiLines = [];
 
-          activeBone.classList.add('eaten');
-          setTimeout(() => {
-            if (activeBone) {
-              activeBone.remove();
-              activeBone = null;
+        if (mode === 'ascii') {
+          ctx.font = `500 ${Math.max(8, cellSize)}px "JetBrains Mono", monospace`;
+          ctx.textBaseline = 'top';
+        }
+
+        for (let r = 0; r < rows; r++) {
+          let line = '';
+          const ny = (r + 0.5) / rows;
+          for (let c = 0; c < cols; c++) {
+            const nx = (c + 0.5) / cols;
+            const lum = sampleLuminance(nx, ny);
+            const charIdx = Math.min(ramp.length - 1, Math.floor(lum * ramp.length));
+            const chChar = ramp[charIdx];
+            line += chChar;
+
+            const px = c * cellSize;
+            const py = r * cellSize;
+
+            if (mode === 'ascii') {
+              if (charIdx > 0) {
+                ctx.fillStyle = lum > 0.78 ? accent : ink;
+                ctx.globalAlpha = 0.25 + lum * 0.75;
+                ctx.fillText(chChar, px, py);
+              }
+            } else if (mode === 'halftone') {
+              const rad = lum * (cellSize * 0.46);
+              if (rad > 0.6) {
+                ctx.beginPath();
+                ctx.arc(px + cellSize * 0.5, py + cellSize * 0.5, rad, 0, Math.PI * 2);
+                ctx.fillStyle = lum > 0.76 ? accent : ink;
+                ctx.globalAlpha = 0.25 + lum * 0.75;
+                ctx.fill();
+              }
+            } else if (mode === 'contour') {
+              const band = Math.abs((lum * 5) % 1 - 0.5);
+              if (band < 0.14) {
+                ctx.fillStyle = lum > 0.68 ? accent : ink;
+                ctx.globalAlpha = 0.85;
+                ctx.fillRect(px + 1, py + cellSize * 0.45, cellSize - 2, 1.8);
+              }
             }
-          }, 300);
-
-          score++;
-          try {
-            localStorage.setItem('suzy_bones', score.toString());
-          } catch (e) {}
-          if (scoreVal) scoreVal.textContent = score;
-          updateHappiness();
-
-          currentState = 'jump';
-          pet.className = 'pet-character jump';
-          showFloatingFeedback('+1 🦴 ❤️', pos + 30);
-
-          if (thoughtBubble) {
-            thoughtBubble.textContent = '💖';
-            pet.classList.add('wants-bone');
           }
-
-          setTimeout(() => {
-            currentState = 'spin';
-            pet.className = 'pet-character spin';
-          }, 400);
-
-          setTimeout(() => {
-            currentState = 'sit';
-            pet.className = 'pet-character sit';
-          }, 850);
-
-          setTimeout(() => {
-            isCelebrating = false;
-            pet.classList.remove('wants-bone');
-            currentState = 'idle';
-            pet.className = 'pet-character idle';
-          }, 1400);
-        } else {
-          pos += direction * 14;
-          if (pos < 10) pos = 10;
-          if (pos > groundWidth - 70) pos = groundWidth - 70;
-          pet.style.transform = `translateX(${pos}px) scaleX(${-direction})`;
+          asciiLines.push(line);
         }
-      } else if (currentState === 'walk' || currentState === 'jump') {
-        pos += direction * (currentState === 'jump' ? 12 : 7);
 
-        if (pos < 10) { pos = 10; direction = 1; }
-        if (pos > groundWidth - 70) { pos = groundWidth - 70; direction = -1; }
-
-        pet.style.transform = `translateX(${pos}px) scaleX(${-direction})`;
+        ctx.globalAlpha = 1;
+        lastAsciiFrame = asciiLines.join('\n');
+        time += 0.022 * speed;
       }
-    }, 100);
 
-    setInterval(updatePet, 2200);
-
-    window.addEventListener('resize', () => {
-      const groundWidth = ground.offsetWidth;
-      if (pos > groundWidth - 70) pos = groundWidth - 70;
-      pet.style.transform = `translateX(${pos}px) scaleX(${-direction})`;
-    });
+      requestAnimationFrame(renderLab);
+    }
+    renderLab();
   })();
 
-  /* ==========================================================================
-     8. SUZY 3D CAROUSEL EASTER EGG
-     ========================================================================== */
+  // --------------------------------------------------------------------------
+  // 8. SUZY STUDIO MASCOT CYCLER
+  // --------------------------------------------------------------------------
   (() => {
-    const pet = document.querySelector('.pet-character');
-    const overlay = document.getElementById('suzy-easter-egg');
-    if (!pet || !overlay) return;
+    const photos = ['../img/suzy.jpg', '../img/suzy2.JPEG', '../img/suzy3.JPEG', '../img/suzy4.JPEG'];
+    let idx = 0;
+    const imgEl = document.getElementById('suzy-img');
+    const counterEl = document.getElementById('suzy-counter');
+    const nextBtn = document.getElementById('suzy-next-btn');
+    const card = document.getElementById('suzy-card');
 
-    const closeBtn = overlay.querySelector('.close-easter-egg');
-    const items = overlay.querySelectorAll('.carousel-item');
-    const track = overlay.querySelector('.carousel-track');
-    if (!items.length || !track) return;
-
-    let clicks = 0;
-    let clickTimer;
-    let activeIndex = 0;
-    let currentRotation = 0;
-    const theta = 360 / items.length;
-    let autoplayTimer;
-
-    const getRadius = () => {
-      const itemWidth = items[0].offsetWidth || 280;
-      const minRadius = (itemWidth / 2) / Math.tan(Math.PI / items.length) + 25;
-      return window.innerWidth > 768 ? Math.max(300, minRadius) : minRadius;
-    };
-
-    const updateCarousel = () => {
-      const radius = getRadius();
-      let targetRotation = -activeIndex * theta;
-      let diff = (targetRotation - currentRotation) % 360;
-      if (diff > 180) diff -= 360;
-      if (diff < -180) diff += 360;
-
-      currentRotation += diff;
-      track.style.transform = `translateZ(${-radius}px) rotateY(${currentRotation}deg)`;
-
-      items.forEach((item, i) => {
-        item.style.transform = `rotateY(${i * theta}deg) translateZ(${radius}px)`;
-
-        let offset = Math.abs(i - activeIndex);
-        if (offset > items.length / 2) offset = items.length - offset;
-
-        item.style.filter = `brightness(${offset === 0 ? 1 : Math.max(0.25, 1 - (offset * 0.35))})`;
-        item.style.opacity = offset === 0 ? '1' : `${Math.max(0.4, 1 - (offset * 0.25))}`;
-      });
-    };
-
-    const startAutoplay = () => {
-      clearInterval(autoplayTimer);
-      autoplayTimer = setInterval(() => {
-        activeIndex = (activeIndex + 1) % items.length;
-        updateCarousel();
-      }, 2600);
-    };
-
-    const stopAutoplay = () => {
-      clearInterval(autoplayTimer);
-    };
-
-    const siteHeader = document.querySelector('.site-header');
-
-    const openEasterEgg = () => {
-      overlay.classList.add('show');
-      overlay.setAttribute('aria-hidden', 'false');
-      document.body.style.overflow = 'hidden';
-      if (siteHeader) siteHeader.style.visibility = 'hidden';
-      updateCarousel();
-      startAutoplay();
-    };
-
-    const closeEasterEgg = () => {
-      overlay.classList.remove('show');
-      overlay.setAttribute('aria-hidden', 'true');
-      document.body.style.overflow = '';
-      if (siteHeader) siteHeader.style.visibility = '';
-      stopAutoplay();
-    };
-
-    pet.addEventListener('click', () => {
-      clicks++;
-      clearTimeout(clickTimer);
-      if (clicks >= 5) {
-        clicks = 0;
-        openEasterEgg();
-      } else {
-        clickTimer = setTimeout(() => { clicks = 0; }, 1200);
-      }
-    });
-
-    if (closeBtn) {
-      closeBtn.addEventListener('click', closeEasterEgg);
+    function cycleSuzy() {
+      idx = (idx + 1) % photos.length;
+      if (imgEl) imgEl.src = photos[idx];
+      if (counterEl) counterEl.textContent = `0${idx + 1} / 0${photos.length}`;
     }
 
-    overlay.addEventListener('click', (e) => {
-      if (e.target === overlay || e.target.classList.contains('carousel-container')) {
-        closeEasterEgg();
-      }
-    });
+    if (nextBtn) nextBtn.addEventListener('click', e => { e.stopPropagation(); cycleSuzy(); });
+    if (card) card.addEventListener('click', cycleSuzy);
+  })();
 
-    window.addEventListener('keydown', (e) => {
-      if (e.key === 'Escape' && overlay.classList.contains('show')) {
-        closeEasterEgg();
-      }
-    });
+  // --------------------------------------------------------------------------
+  // 9. CONTACT FORM & REAL CLOUDFLARE WORKER DISCORD DISPATCH
+  // --------------------------------------------------------------------------
+  (() => {
+    const DISCORD_WORKER_URL = 'https://jimbodev-contact.marton-bence-david.workers.dev';
+    const form = document.getElementById('inquiry-form');
+    const nameInput = document.getElementById('inquiry-name');
+    const contactInput = document.getElementById('inquiry-contact');
+    const noteInput = document.getElementById('inquiry-note');
+    const charCounter = document.getElementById('inquiry-char-count');
+    const hpInput = document.getElementById('inquiry-hp');
+    const statusEl = document.getElementById('inquiry-status');
+    const submitBtn = document.getElementById('inquiry-submit-btn');
+    const submitText = document.getElementById('inquiry-submit-text');
+    const copyBriefBtn = document.getElementById('inquiry-copy-btn');
+    const copyEmailBtn = document.getElementById('copy-email-btn');
 
-    items.forEach((item, i) => {
-      item.addEventListener('click', (e) => {
-        e.stopPropagation();
-        if (i !== activeIndex) {
-          activeIndex = i;
-          updateCarousel();
-          startAutoplay();
-        }
+    let selectedType = 'Weboldal / Portfólió';
+    let selectedTypeEn = 'Website / Portfolio';
+    let selectedTime = 'Minél hamarabb (1-2 hét)';
+    let selectedTimeEn = 'ASAP (1-2 weeks)';
+
+    document.querySelectorAll('#inquiry-types .chip').forEach(btn => {
+      btn.addEventListener('click', () => {
+        document.querySelectorAll('#inquiry-types .chip').forEach(b => b.classList.remove('active'));
+        btn.classList.add('active');
+        selectedType = btn.getAttribute('data-type');
+        selectedTypeEn = btn.getAttribute('data-type-en');
       });
     });
 
-    window.addEventListener('resize', () => {
-      if (overlay.classList.contains('show')) updateCarousel();
+    document.querySelectorAll('#inquiry-timelines .chip').forEach(btn => {
+      btn.addEventListener('click', () => {
+        document.querySelectorAll('#inquiry-timelines .chip').forEach(b => b.classList.remove('active'));
+        btn.classList.add('active');
+        selectedTime = btn.getAttribute('data-time');
+        selectedTimeEn = btn.getAttribute('data-time-en');
+      });
     });
 
-    updateCarousel();
+    // Auto-expanding textarea + live 500 char counter
+    if (noteInput) {
+      const syncTextarea = () => {
+        noteInput.style.height = 'auto';
+        noteInput.style.height = `${Math.max(90, noteInput.scrollHeight)}px`;
+        if (charCounter) {
+          const len = noteInput.value.length;
+          charCounter.textContent = `${len} / 500`;
+          charCounter.classList.toggle('near-limit', len >= 440);
+        }
+      };
+      noteInput.addEventListener('input', syncTextarea);
+      syncTextarea();
+    }
+
+    if (copyEmailBtn) {
+      copyEmailBtn.addEventListener('click', async () => {
+        try {
+          await navigator.clipboard.writeText('contact@jimbodev.hu');
+          showToast(currentLang === 'en' ? 'Email copied: contact@jimbodev.hu' : 'E-mail másolva: contact@jimbodev.hu');
+        } catch {
+          showToast('contact@jimbodev.hu');
+        }
+      });
+    }
+
+    if (copyBriefBtn) {
+      copyBriefBtn.addEventListener('click', async () => {
+        const isEn = currentLang === 'en';
+        const brief = [
+          `Project: ${isEn ? selectedTypeEn : selectedType}`,
+          `Timeline: ${isEn ? selectedTimeEn : selectedTime}`,
+          `Name: ${(nameInput?.value || '-').trim()}`,
+          `Contact: ${(contactInput?.value || '-').trim()}`,
+          `Details: ${(noteInput?.value || '-').trim()}`
+        ].join('\n');
+        try {
+          await navigator.clipboard.writeText(brief);
+          showToast(isEn ? 'Project brief copied' : 'Összegzés vágólapra másolva');
+        } catch {
+          showToast(isEn ? 'Copy failed' : 'Másolás sikertelen');
+        }
+      });
+    }
+
+    function setFormStatus(msg, kind) {
+      if (!statusEl) return;
+      statusEl.textContent = msg;
+      statusEl.className = `form-status show ${kind}`;
+    }
+
+    if (form) {
+      form.addEventListener('submit', async e => {
+        e.preventDefault();
+        const isEn = currentLang === 'en';
+        const name = (nameInput?.value || '').trim();
+        const contact = (contactInput?.value || '').trim();
+        const note = (noteInput?.value || '').trim();
+
+        if (hpInput && hpInput.value.trim() !== '') {
+          setFormStatus(isEn ? 'Message sent successfully.' : 'Üzenet sikeresen elküldve.', 'success');
+          return;
+        }
+
+        if (!name || !contact) {
+          setFormStatus(
+            isEn ? 'Please fill in both your name and contact info.' : 'Kérlek add meg a nevedet és egy elérhetőséget!',
+            'error'
+          );
+          if (!name) nameInput?.focus();
+          else contactInput?.focus();
+          return;
+        }
+
+        const RATE_KEY = 'jimbo_last_discord_inquiry';
+        const lastSent = parseInt(localStorage.getItem(RATE_KEY) || '0', 10);
+        const now = Date.now();
+        if (now - lastSent < 45000) {
+          const sec = Math.ceil((45000 - (now - lastSent)) / 1000);
+          setFormStatus(
+            isEn ? `Please wait ${sec}s before sending another brief.` : `Kérlek várj még ${sec} másodpercet a következő üzenet előtt.`,
+            'error'
+          );
+          return;
+        }
+
+        submitBtn.disabled = true;
+        if (submitText) submitText.textContent = isEn ? 'Sending...' : 'Küldés...';
+        setFormStatus(isEn ? 'Dispatching to Discord Edge...' : 'Kapcsolódás a Discordhoz...', 'info');
+
+        const type = isEn ? selectedTypeEn : selectedType;
+        const time = isEn ? selectedTimeEn : selectedTime;
+        const isEmail = contact.includes('@') && contact.includes('.');
+        const formattedContact = isEmail ? `[${contact}](mailto:${encodeURIComponent(contact)})` : `\`${contact}\``;
+
+        const payload = {
+          username: 'JimboDev Értesítő',
+          avatar_url: 'https://jimbodev.hu/img/favicon.png',
+          embeds: [
+            {
+              title: '📩 Új Projekt Megkeresés (Folio Demo)',
+              color: 0xe85d2a,
+              fields: [
+                { name: '👤 Név', value: name, inline: true },
+                { name: '📬 Elérhetőség', value: formattedContact, inline: true },
+                { name: '🛠️ Projekt Típus', value: type, inline: false },
+                { name: '⏱️ Időzítés', value: time, inline: true },
+                { name: '📝 Részletek', value: note || 'Nem adott meg részleteket.', inline: false }
+              ],
+              timestamp: new Date().toISOString()
+            }
+          ]
+        };
+
+        try {
+          const res = await fetch(DISCORD_WORKER_URL, {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify(payload)
+          });
+          if (!res.ok) throw new Error(`HTTP ${res.status}`);
+          localStorage.setItem(RATE_KEY, String(Date.now()));
+          setFormStatus(
+            isEn ? 'Dispatched to Discord! I will reply soon.' : 'Sikeresen elküldve Discordra! Hamarosan válaszolok.',
+            'success'
+          );
+          form.reset();
+          if (noteInput) {
+            noteInput.style.height = '90px';
+            if (charCounter) charCounter.textContent = '0 / 500';
+          }
+        } catch {
+          setFormStatus(
+            isEn ? 'Network error. Please use email or copy summary.' : 'Hálózati hiba történt. Használd az e-mail címet vagy a másolást!',
+            'error'
+          );
+        } finally {
+          submitBtn.disabled = false;
+          if (submitText) submitText.textContent = I18N[currentLang].btn_send_discord;
+        }
+      });
+    }
   })();
-});
+
+  // --------------------------------------------------------------------------
+  // 10. COMMAND PALETTE (⌘K / Ctrl+K)
+  // --------------------------------------------------------------------------
+  const cmdBackdrop = document.getElementById('cmd-backdrop');
+  const cmdInput = document.getElementById('cmd-input');
+  const cmdList = document.getElementById('cmd-list');
+  const cmdOpenBtn = document.getElementById('cmd-open-btn');
+  let cmdSelectedIdx = 0;
+
+  function getCommands() {
+    const isEn = currentLang === 'en';
+    return [
+      { label: isEn ? 'Jump to Selected Works' : 'Ugrás: Válogatott munkák', tag: 'NAV', run: () => document.getElementById('work')?.scrollIntoView({ behavior: 'smooth' }) },
+      { label: isEn ? 'Jump to Creative Coding Lab' : 'Ugrás: Interaktív Lab', tag: 'NAV', run: () => document.getElementById('lab')?.scrollIntoView({ behavior: 'smooth' }) },
+      { label: isEn ? 'Jump to About & Stack' : 'Ugrás: Rólam & Technológia', tag: 'NAV', run: () => document.getElementById('about')?.scrollIntoView({ behavior: 'smooth' }) },
+      { label: isEn ? 'Jump to Contact Form' : 'Ugrás: Kapcsolatfelvétel', tag: 'NAV', run: () => document.getElementById('contact')?.scrollIntoView({ behavior: 'smooth' }) },
+      { label: isEn ? 'Switch Theme (Obsidian / Paper)' : 'Téma váltása (Obsidian / Paper)', tag: 'THEME', run: () => applyTheme(currentTheme === 'obsidian' ? 'paper' : 'obsidian') },
+      { label: isEn ? 'Switch Language (HU / EN)' : 'Nyelv váltása (HU / EN)', tag: 'LANG', run: () => applyLang(currentLang === 'hu' ? 'en' : 'hu') },
+      { label: isEn ? 'Open Case Study: Gasztrotükör' : 'Esettanulmány: Gasztrotükör', tag: 'CASE', run: () => openCaseDrawer('gasztrotukor') },
+      { label: isEn ? 'Open Case Study: Nocturne RP' : 'Esettanulmány: Nocturne RP', tag: 'CASE', run: () => openCaseDrawer('nocturne') },
+      { label: isEn ? 'Open Case Study: Jimbo Dev Systems' : 'Esettanulmány: Jimbo Dev Systems', tag: 'CASE', run: () => openCaseDrawer('jimbodev') },
+      { label: isEn ? 'Copy Email (contact@jimbodev.hu)' : 'E-mail másolása (contact@jimbodev.hu)', tag: 'COPY', run: async () => { await navigator.clipboard.writeText('contact@jimbodev.hu').catch(() => {}); showToast('contact@jimbodev.hu'); } }
+    ];
+  }
+
+  let filteredCmds = [];
+  function renderCmdList() {
+    const q = (cmdInput?.value || '').trim().toLowerCase();
+    filteredCmds = getCommands().filter(c => c.label.toLowerCase().includes(q) || c.tag.toLowerCase().includes(q));
+    cmdSelectedIdx = Math.min(cmdSelectedIdx, Math.max(0, filteredCmds.length - 1));
+    if (!cmdList) return;
+
+    cmdList.innerHTML = filteredCmds.map((c, i) => `
+      <li class="cmd-item ${i === cmdSelectedIdx ? 'selected' : ''}" role="option" data-idx="${i}">
+        <span>${escapeHtml(c.label)}</span>
+        <span class="cmd-tag">${escapeHtml(c.tag)}</span>
+      </li>
+    `).join('');
+
+    cmdList.querySelectorAll('.cmd-item').forEach(el => {
+      el.addEventListener('click', () => {
+        const idx = parseInt(el.getAttribute('data-idx'), 10);
+        executeCmd(idx);
+      });
+    });
+  }
+
+  function executeCmd(idx) {
+    const cmd = filteredCmds[idx];
+    if (!cmd) return;
+    closeCmdPalette();
+    cmd.run();
+  }
+
+  function openCmdPalette() {
+    if (!cmdBackdrop) return;
+    cmdBackdrop.classList.add('open');
+    cmdBackdrop.setAttribute('aria-hidden', 'false');
+    if (cmdInput) {
+      cmdInput.value = '';
+      cmdInput.placeholder = currentLang === 'en' ? 'Type a command or jump to section...' : 'Írj be egy parancsot vagy szekciót...';
+      setTimeout(() => cmdInput.focus(), 20);
+    }
+    cmdSelectedIdx = 0;
+    renderCmdList();
+  }
+
+  function closeCmdPalette() {
+    if (!cmdBackdrop) return;
+    cmdBackdrop.classList.remove('open');
+    cmdBackdrop.setAttribute('aria-hidden', 'true');
+  }
+
+  if (cmdOpenBtn) cmdOpenBtn.addEventListener('click', openCmdPalette);
+  if (cmdBackdrop) {
+    cmdBackdrop.addEventListener('click', e => {
+      if (e.target === cmdBackdrop) closeCmdPalette();
+    });
+  }
+  if (cmdInput) {
+    cmdInput.addEventListener('input', () => {
+      cmdSelectedIdx = 0;
+      renderCmdList();
+    });
+  }
+
+  window.addEventListener('keydown', e => {
+    if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'k') {
+      e.preventDefault();
+      if (cmdBackdrop.classList.contains('open')) closeCmdPalette();
+      else openCmdPalette();
+      return;
+    }
+
+    if (e.key === 'Escape') {
+      if (cmdBackdrop.classList.contains('open')) closeCmdPalette();
+      else if (caseDrawer.classList.contains('open')) closeCaseDrawer();
+      else if (mobileDrawer.classList.contains('open')) setMobileMenu(false);
+      return;
+    }
+
+    if (cmdBackdrop.classList.contains('open')) {
+      if (e.key === 'ArrowDown') {
+        e.preventDefault();
+        cmdSelectedIdx = (cmdSelectedIdx + 1) % Math.max(1, filteredCmds.length);
+        renderCmdList();
+      } else if (e.key === 'ArrowUp') {
+        e.preventDefault();
+        cmdSelectedIdx = (cmdSelectedIdx - 1 + Math.max(1, filteredCmds.length)) % Math.max(1, filteredCmds.length);
+        renderCmdList();
+      } else if (e.key === 'Enter') {
+        e.preventDefault();
+        executeCmd(cmdSelectedIdx);
+      }
+    }
+  });
+
+  // --------------------------------------------------------------------------
+  // 11. HEADER BUTTONS & INITIALIZATION
+  // --------------------------------------------------------------------------
+  const themeBtn = document.getElementById('theme-btn');
+  if (themeBtn) {
+    themeBtn.addEventListener('click', () => {
+      applyTheme(currentTheme === 'obsidian' ? 'paper' : 'obsidian');
+    });
+  }
+
+  const langBtn = document.getElementById('lang-btn');
+  if (langBtn) {
+    langBtn.addEventListener('click', () => {
+      applyLang(currentLang === 'hu' ? 'en' : 'hu');
+    });
+  }
+
+  applyTheme(currentTheme);
+  applyLang(currentLang);
+})();
