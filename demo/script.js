@@ -11,7 +11,7 @@
   const state = {
     lang: 'hu',
     theme: 'dark',
-    soundOn: false,
+    spotifyPlaying: false,
     pointerX: window.innerWidth * 0.5,
     pointerY: window.innerHeight * 0.5
   };
@@ -362,55 +362,63 @@
   })();
 
   // =========================================================================
-  // 6. AMBIENT SOUND TOGGLE (Pure Web Audio API Drone)
+  // 6. LIVE SPOTIFY SYNC (Bottom-Right Dock + Surveillance Feed 05)
   // =========================================================================
   (() => {
-    const btn = document.getElementById('sound-toggle');
-    const label = document.getElementById('sound-label');
-    if (!btn) return;
-    let audioCtx = null;
-    let masterGain = null;
+    const dock = document.getElementById('spotify-dock');
+    const dockImg = document.getElementById('sp-dock-img');
+    const dockStatus = document.getElementById('sp-dock-status');
+    const dockTitle = document.getElementById('sp-dock-title');
+    const dockArtist = document.getElementById('sp-dock-artist');
 
-    btn.addEventListener('click', () => {
-      state.soundOn = !state.soundOn;
-      btn.setAttribute('aria-pressed', String(state.soundOn));
-      if (label) label.textContent = state.soundOn ? 'SOUND ON' : 'SOUND OFF';
+    const card = document.getElementById('feed-spotify');
+    const img = document.getElementById('feed-sp-img');
+    const st = document.getElementById('feed-sp-status');
+    const title = document.getElementById('feed-sp-title');
+    const artist = document.getElementById('feed-sp-artist');
 
-      if (state.soundOn) {
-        if (!audioCtx) {
-          const AC = window.AudioContext || window.webkitAudioContext;
-          if (!AC) return;
-          audioCtx = new AC();
-          masterGain = audioCtx.createGain();
-          masterGain.gain.value = 0.0001;
+    async function loadSpotify() {
+      try {
+        const res = await fetch(SPOTIFY_WORKER);
+        if (!res.ok) throw new Error('status');
+        const d = await res.json();
+        if (!d.title) return;
 
-          const filter = audioCtx.createBiquadFilter();
-          filter.type = 'lowpass';
-          filter.frequency.value = 260;
+        const playing = Boolean(d.isPlaying);
+        state.spotifyPlaying = playing;
 
-          const osc1 = audioCtx.createOscillator();
-          osc1.type = 'sine';
-          osc1.frequency.value = 65.41; // C2
+        // Update Surveillance Feed 05
+        if (img && d.image) img.src = d.image;
+        if (title) title.textContent = d.title;
+        if (artist) artist.textContent = d.artist || '';
+        if (st) st.textContent = playing ? '● NOW PLAYING' : 'LAST PLAYED';
+        if (card && d.url) card.href = d.url;
 
-          const osc2 = audioCtx.createOscillator();
-          osc2.type = 'triangle';
-          osc2.frequency.value = 98.0; // G2
-          const g2 = audioCtx.createGain();
-          g2.gain.value = 0.28;
-
-          osc1.connect(filter);
-          osc2.connect(g2);
-          g2.connect(filter);
-          filter.connect(masterGain);
-          masterGain.connect(audioCtx.destination);
-          osc1.start();
-          osc2.start();
+        // Update Bottom-Right Spotify Dock
+        if (dock) {
+          dock.classList.toggle('is-playing', playing);
+          if (d.url) dock.href = d.url;
         }
-        if (audioCtx.state === 'suspended') audioCtx.resume();
-        masterGain.gain.exponentialRampToValueAtTime(0.06, audioCtx.currentTime + 0.6);
-      } else if (audioCtx && masterGain) {
-        masterGain.gain.exponentialRampToValueAtTime(0.0001, audioCtx.currentTime + 0.4);
+        if (dockImg && d.image) dockImg.src = d.image;
+        if (dockTitle) dockTitle.textContent = d.title;
+        if (dockArtist) dockArtist.textContent = d.artist || '';
+        if (dockStatus) {
+          dockStatus.innerHTML = `<i class="sp-dot"></i> ${playing ? 'NOW PLAYING' : 'LAST PLAYED'}`;
+        }
+      } catch {
+        state.spotifyPlaying = false;
+        if (st) st.textContent = 'OFFLINE // STANDBY';
+        if (dockStatus) dockStatus.innerHTML = '<i class="sp-dot"></i> SPOTIFY';
+        if (dockArtist) dockArtist.textContent = 'Standby';
       }
+    }
+
+    loadSpotify();
+    setInterval(() => {
+      if (!document.hidden) loadSpotify();
+    }, 20000);
+    document.addEventListener('visibilitychange', () => {
+      if (!document.hidden) loadSpotify();
     });
   })();
 
@@ -1264,36 +1272,6 @@
     requestAnimationFrame(draw);
   })();
 
-  // Feed 05: Live Spotify Worker
-  (() => {
-    const card = document.getElementById('feed-spotify');
-    const img = document.getElementById('feed-sp-img');
-    const st = document.getElementById('feed-sp-status');
-    const title = document.getElementById('feed-sp-title');
-    const artist = document.getElementById('feed-sp-artist');
-    if (!card) return;
-
-    async function loadSpotify() {
-      try {
-        const res = await fetch(SPOTIFY_WORKER);
-        if (!res.ok) throw new Error('status');
-        const d = await res.json();
-        if (!d.title) return;
-        if (img && d.image) img.src = d.image;
-        if (title) title.textContent = d.title;
-        if (artist) artist.textContent = d.artist || '';
-        if (st) st.textContent = d.isPlaying ? '● NOW PLAYING' : 'LAST PLAYED';
-        if (d.url) card.href = d.url;
-      } catch {
-        if (st) st.textContent = 'OFFLINE // STANDBY';
-      }
-    }
-    loadSpotify();
-    setInterval(() => {
-      if (!document.hidden) loadSpotify();
-    }, 25000);
-  })();
-
   // Feed 08: Suzy Live Cam
   (() => {
     const btn = document.getElementById('feed-suzy-btn');
@@ -1460,7 +1438,7 @@
         c.width = w;
         c.height = h;
       }
-      t += state.soundOn ? 0.065 : 0.024;
+      t += state.spotifyPlaying ? 0.055 : 0.024;
       ctx.clearRect(0, 0, w, h);
       const fg = getVar('--color-fg') || '#e2e2e2';
       ctx.fillStyle = fg;
