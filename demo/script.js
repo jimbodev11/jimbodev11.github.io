@@ -19,6 +19,55 @@
   const getVar = (name) =>
     getComputedStyle(document.documentElement).getPropertyValue(name).trim();
 
+  // =========================================================================
+  // 0. ARCHITECTURAL ONLOAD PRELOADER
+  // =========================================================================
+  (() => {
+    const pre = document.getElementById('preloader');
+    const pctEl = document.getElementById('pre-pct');
+    const barEl = document.getElementById('pre-bar-fill');
+    if (!pre) {
+      document.body.classList.remove('is-loading');
+      document.body.classList.add('is-loaded');
+      return;
+    }
+
+    const reduced = matchMedia('(prefers-reduced-motion: reduce)').matches;
+    if (reduced) {
+      pre.remove();
+      document.body.classList.remove('is-loading');
+      document.body.classList.add('is-loaded');
+      return;
+    }
+
+    const DURATION = 1050;
+    const start = performance.now();
+
+    function step(now) {
+      const raw = Math.min(1, (now - start) / DURATION);
+      // Ease-out cubic for snappy architectural boot feel
+      const eased = 1 - Math.pow(1 - raw, 3);
+      const pct = Math.round(eased * 100);
+      if (pctEl) pctEl.textContent = `${String(pct).padStart(2, '0')}%`;
+      if (barEl) barEl.style.transform = `scaleX(${eased})`;
+
+      if (raw < 1) {
+        requestAnimationFrame(step);
+      } else {
+        setTimeout(() => {
+          pre.classList.add('is-exiting');
+          document.body.classList.remove('is-loading');
+          document.body.classList.add('is-loaded');
+          setTimeout(() => {
+            pre.classList.add('is-done');
+            pre.remove();
+          }, 760);
+        }, 120);
+      }
+    }
+    requestAnimationFrame(step);
+  })();
+
   // Toast helper
   const toastEl = document.getElementById('toast');
   let toastTimer = null;
@@ -944,7 +993,7 @@
       year: '2026',
       title: 'Jimbo Dev Folio',
       sub: { hu: 'Creative Dev · Canvas 2D', en: 'Creative Dev · Canvas 2D' },
-      art: `<div class="cc-art"><span class="cc-art-code">120 FPS // ZERO BLOAT</span><span class="cc-art-big">JIMBO ✦</span><span class="cc-art-code">VANILLA JS · PERLIN</span></div>`,
+      art: `<div class="cc-art"><span class="cc-art-code">120 FPS // ZERO BLOAT</span><span class="cc-art-big">JIMBO ◈</span><span class="cc-art-code">VANILLA JS · PERLIN</span></div>`,
       desc: {
         hu: 'Kreatív portfólió rendszer valós idejű Canvas topográfiával, ASCII motorral és 3D CSS architektúrával.',
         en: 'Creative portfolio system featuring real-time Canvas topography, ASCII engine, and 3D CSS architecture.'
